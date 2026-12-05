@@ -12,7 +12,9 @@ and pandas cannot drift). They write `tests/fixtures/<library>-<version>/*.csv`,
 `cargo test` reads them with no Python. Each file's first line states the reference
 library and version, the tolerance and the row count;
 the test suite holds the ceiling for each, so a loosened, re-versioned or truncated
-fixture fails. CI regenerates the fixtures and requires an identical result.
+fixture fails. CI regenerates the fixtures and requires every flag, row count and header to
+be identical and every number to agree within 1e-12 relative: NumPy's last digits differ
+between platforms (up to 3e-13).
 
 | Fixture | Rows | Tolerance | Largest difference |
 |---|---|---|---|

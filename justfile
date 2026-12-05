@@ -80,9 +80,11 @@ workflows:
     done
     exit $bad
 
-# Regenerate the reference fixtures and the SPA tables (needs uv); the diff must be empty.
+# Regenerate the reference fixtures and the SPA tables (needs uv), and check they are unchanged.
 oracle:
     for s in spa_tables solar_position irradiance pv system p2 wind separation_qc measured_data; do uv run -q tools/oracle/$s.py; done
+    git diff --exit-code -- src/sun/spa_tables.rs
+    python3 tools/oracle/unchanged.py
 
 # The migration report for ems-forecast.
 migration:

@@ -90,7 +90,7 @@ jobs:
           command: check advisories bans licenses sources
 
   oracle:
-    name: Reference fixtures regenerate byte for byte
+    name: Reference fixtures regenerate
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -99,8 +99,10 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Regenerate
         run: for s in spa_tables solar_position irradiance pv system p2 wind separation_qc measured_data; do uv run -q tools/oracle/$s.py; done
-      # Changed, new or deleted fixtures all fail: the committed files are the scripts' output.
+      # The SPA tables byte for byte; the fixtures with every flag, count and header equal and
+      # floats within 1e-12 relative (NumPy's last digits differ between platforms).
       - name: No difference
         run: |
-          changes="$(git status --porcelain -- tests/fixtures src/sun/spa_tables.rs)"
-          if [ -n "$changes" ]; then echo "$changes"; git diff --stat -- tests/fixtures; exit 1; fi
+          changes="$(git status --porcelain -- src/sun/spa_tables.rs)"
+          if [ -n "$changes" ]; then echo "$changes"; exit 1; fi
+          python3 tools/oracle/unchanged.py

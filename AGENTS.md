@@ -18,7 +18,7 @@ clock, no allocation, `no_std` with `libm`, no dependencies by default. Lost-ene
 | `just test` | all tests with std and with libm, the ems migration check, every site example |
 | `just lint` | fmt, clippy, rustdoc with warnings denied, the workflow policy |
 | `just ci` | everything CI gates on |
-| `just oracle` | regenerates the reference fixtures and SPA tables (needs `uv`); the git diff must be empty |
+| `just oracle` | regenerates the reference fixtures and SPA tables (needs `uv`) and checks them: flags, counts and headers identical, floats within 1e-12 |
 | `just migration` | prints the ems-forecast migration table |
 | `just bench` | times a year of quarter hours in release mode |
 | `just site` | serves the docs site (needs `zola`) |

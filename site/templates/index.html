@@ -85,7 +85,7 @@
 
   <h2 id="why-renewables">Built to be trusted</h2>
   <div class="grid">
-    <div class="card"><h3>Same numbers as pvlib</h3><p>A port of pvlib's arithmetic, guards and clamps, pinned to 0.16.1 fixtures that regenerate byte for byte. Differences are listed, never hidden.</p></div>
+    <div class="card"><h3>Same numbers as pvlib</h3><p>A port of pvlib's arithmetic, guards and clamps, pinned to 0.16.1 fixtures that CI regenerates on every push. Differences are listed, never hidden.</p></div>
     <div class="card"><h3>Honest at the edges</h3><p>Night is exactly 0 W. NaN in gives NaN out, never a plausible number. Physics never panics; constructors name the bad value and the allowed range.</p></div>
     <div class="card"><h3>Runs anywhere</h3><p><code>no_std</code> with <code>libm</code>, no allocation, no panic path in a Cortex-M build. Servers, gateways, inverters, the browser through WebAssembly.</p></div>
     <div class="card"><h3>Explainable</h3><p><code>breakdown</code> shows beam, diffuse, ground, cell temperature, losses, clipping and curtailment for every result.</p></div>

@@ -4,7 +4,7 @@ template = "index.html"
 
 [[extra.faq]]
 q = "How accurate is renewables compared with pvlib?"
-a = "Every model is checked against its reference on 31,781 committed rows (pvlib 0.16.1, bsrn 0.2.1, pvanalytics 0.2.2, windpowerlib 0.2.2, OpenOA 3.2): the sun position to 5e-11°, the plant chain to 3e-9 W, every quality and clear-sky flag exactly. The fixtures regenerate byte for byte in CI."
+a = "Every model is checked against its reference on 31,781 committed rows (pvlib 0.16.1, bsrn 0.2.1, pvanalytics 0.2.2, windpowerlib 0.2.2, OpenOA 3.2): the sun position to 5e-11°, the plant chain to 3e-9 W, every quality and clear-sky flag exactly. CI regenerates the fixtures on every push: every flag identical, every number within 1e-12."
 
 [[extra.faq]]
 q = "Does it run on a microcontroller?"

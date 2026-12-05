@@ -165,8 +165,8 @@ With neither `std` nor `libm` the build stops and says which to enable.
 ## Verified against the references
 
 `tests/fixtures/` holds 31,781 rows produced by pinned pvlib 0.16.1, bsrn 0.2.1,
-pvanalytics 0.2.2, windpowerlib 0.2.2 and OpenOA 3.2 (`just oracle` regenerates them byte
-for byte). The sun position agrees to 1e-9°, the plant chain to 1e-9 relative, the
+pvanalytics 0.2.2, windpowerlib 0.2.2 and OpenOA 3.2 (`just oracle` regenerates and checks
+them). The sun position agrees to 1e-9°, the plant chain to 1e-9 relative, the
 closed-form models to 1e-12 relative, and every quality and clear-sky flag exactly. Details:
 [Verification](https://hupe1980.github.io/renewables/docs/verification/).
 
