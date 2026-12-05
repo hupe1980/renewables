@@ -1,0 +1,20 @@
+[package]
+name = "renewables"
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.85"
+description = "What PV and wind plants can produce from the weather, and what they lose when curtailed; starting with PV cell temperature"
+documentation = "https://docs.rs/renewables"
+repository = "https://github.com/hupe1980/renewables"
+readme = "README.md"
+license = "MIT OR Apache-2.0"
+keywords = ["photovoltaic", "solar", "wind", "renewable-energy", "forecasting"]
+categories = ["science", "mathematics", "no-std"]
+include = ["/src", "/README.md", "/CHANGELOG.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+
+# No dependencies, on purpose.
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
