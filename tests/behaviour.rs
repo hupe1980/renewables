@@ -420,6 +420,33 @@ fn a_year_of_quarter_hours_in_under_100_ms() {
         assert!(!interval || took.as_secs_f64() < 0.5);
         assert!(interval || took.as_secs_f64() < 0.1);
     }
+    // The same two arrays at capacity 8: unused slots cost nothing.
+    let wide = pv::System::<8>::from_slice(p.arrays(), *p.inverter())
+        .unwrap()
+        .with_horizon(pv::Horizon::new(&[3.0; 48]).unwrap());
+    let suns: Vec<SunPosition> =
+        (0..35_040).map(|q| sun::position(site, UtcTime::from_unix(1_767_225_600 + q * 900 + 450))).collect();
+    let (mut narrow_t, mut wide_t) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
+    for round in 0..2 {
+        for (plant_is_wide, total) in [(false, &mut narrow_t), (true, &mut wide_t)] {
+            let start = std::time::Instant::now();
+            let mut e = 0.0;
+            for &s in &suns {
+                let w = pv::Weather::from_ghi(irradiance::clear_sky_haurwitz(s) * 0.7, 12.0, 2.0);
+                e += if plant_is_wide {
+                    wide.ac_power(s, w, Grade::Forecast)
+                } else {
+                    p.ac_power(s, w, Grade::Forecast)
+                };
+            }
+            std::hint::black_box(e);
+            if round == 1 {
+                *total = start.elapsed();
+            }
+        }
+    }
+    eprintln!("two arrays: System<2> {narrow_t:?}, System<8>::from_slice {wide_t:?} per year");
+    assert!(wide_t.as_secs_f64() < 1.25 * narrow_t.as_secs_f64());
     // A turbine's year of one-minute speeds through a 22-point curve.
     let curve = turbine();
     let start = std::time::Instant::now();
@@ -435,8 +462,6 @@ fn a_year_of_quarter_hours_in_under_100_ms() {
     );
     assert!(took.as_secs_f64() / 525_600.0 < 50e-9);
     // Engerer2 and the quality check on a year of quarter hours, the sun precomputed.
-    let suns: Vec<SunPosition> =
-        (0..35_040).map(|q| sun::position(site, UtcTime::from_unix(1_767_225_600 + q * 900 + 450))).collect();
     let start = std::time::Instant::now();
     let (mut dni, mut passed) = (0.0, 0u32);
     for &s in &suns {
@@ -544,12 +569,178 @@ fn two_bright_arrays_clip_at_the_shared_rating() {
     assert!(b.clipped_w > 1_000.0);
 }
 
+fn four_planes() -> [pv::Array; 4] {
+    [
+        pv::Array::new(Surface::new(30.0, 90.0).unwrap(), 5_000.0).unwrap(),
+        pv::Array::new(Surface::new(30.0, 270.0).unwrap(), 4_000.0)
+            .unwrap()
+            .with_losses(pv::Losses::NONE)
+            .unwrap(),
+        pv::Array::new(Surface::new(45.0, 180.0).unwrap(), 3_000.0).unwrap(),
+        pv::Array::new(Surface::new(10.0, 200.0).unwrap(), 2_000.0).unwrap(),
+    ]
+}
+
+/// The plant `pv::System::<K>::new` builds from the first `K` planes, evaluated.
+fn fixed<const K: usize>(
+    planes: &[pv::Array; 4],
+    inverter: pv::Inverter,
+    limit_and_horizon: Option<pv::Horizon>,
+    s: SunPosition,
+    w: pv::Weather,
+    g: Grade,
+) -> pv::Breakdown<K> {
+    let arrays: [pv::Array; K] = core::array::from_fn(|i| planes[i]);
+    let mut plant = pv::System::new(arrays, inverter);
+    if let Some(h) = limit_and_horizon {
+        plant = plant.with_export_limit(4_000.0).unwrap().with_horizon(h);
+    }
+    plant.breakdown(s, w, g)
+}
+
+#[test]
+fn from_slice_equals_the_fixed_plant_bit_for_bit() {
+    let site = berlin();
+    let planes = four_planes();
+    let inverter = pv::Inverter::pvwatts(9_000.0, 0.96).unwrap();
+    let horizon = pv::Horizon::new(&[4.0, 8.0, 12.0, 6.0]).unwrap();
+    for k in 1..=4 {
+        let runtime = pv::System::<4>::from_slice(&planes[..k], inverter).unwrap();
+        assert_eq!(runtime.arrays(), &planes[..k]);
+        for extras in [None, Some(horizon)] {
+            let r = match extras {
+                Some(h) => runtime.with_export_limit(4_000.0).unwrap().with_horizon(h),
+                None => runtime,
+            };
+            // A year at hourly steps, interval means: nights, dawns and noons.
+            for h in 0..8_760 {
+                let (a, b) = (
+                    UtcTime::from_unix(1_767_225_600 + h * 3_600),
+                    UtcTime::from_unix(1_767_225_600 + (h + 1) * 3_600),
+                );
+                let s = sun::position_during(site, a, b);
+                let clear = irradiance::clear_sky_ineichen(s, site, 3.0).ghi;
+                let w = pv::Weather::from_ghi(0.8 * clear, 8.0, 2.0)
+                    .with_clear_sky(clear, irradiance::Resolution::Hourly);
+                for g in GRADES {
+                    let got = r.breakdown(s, w, g);
+                    let (ac, dc, used): (f64, f64, Vec<pv::ArrayBreakdown>) = match k {
+                        1 => {
+                            let b = fixed::<1>(&planes, inverter, extras, s, w, g);
+                            (b.ac_w, b.dc_w, b.arrays.to_vec())
+                        }
+                        2 => {
+                            let b = fixed::<2>(&planes, inverter, extras, s, w, g);
+                            (b.ac_w, b.dc_w, b.arrays.to_vec())
+                        }
+                        3 => {
+                            let b = fixed::<3>(&planes, inverter, extras, s, w, g);
+                            (b.ac_w, b.dc_w, b.arrays.to_vec())
+                        }
+                        _ => {
+                            let b = fixed::<4>(&planes, inverter, extras, s, w, g);
+                            (b.ac_w, b.dc_w, b.arrays.to_vec())
+                        }
+                    };
+                    assert_eq!(got.ac_w.to_bits(), ac.to_bits(), "k={k} h={h} {g:?}");
+                    assert_eq!(got.dc_w.to_bits(), dc.to_bits(), "k={k} h={h} {g:?}");
+                    assert_eq!(&got.arrays[..k], used.as_slice(), "k={k} h={h} {g:?}");
+                    assert!(got.arrays[k..].iter().all(|a| *a == pv::ArrayBreakdown::UNUSED), "k={k} h={h}");
+                    assert_eq!(r.ac_power(s, w, g).to_bits(), ac.to_bits());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn from_slice_refuses_no_arrays_and_too_many() {
+    let planes = four_planes();
+    let inverter = pv::Inverter::pvwatts(9_000.0, 0.96).unwrap();
+    assert_eq!(
+        pv::System::<4>::from_slice(&[], inverter),
+        Err(Error::OutOfRange { what: "arrays", value: 0.0, min: 1.0, max: 4.0 })
+    );
+    assert_eq!(
+        pv::System::<3>::from_slice(&planes, inverter),
+        Err(Error::OutOfRange { what: "arrays", value: 4.0, min: 1.0, max: 3.0 })
+    );
+    let full = pv::System::<4>::from_slice(&planes, inverter).unwrap();
+    assert_eq!(full, pv::System::new(planes, inverter));
+}
+
+#[test]
+fn unused_slots_stay_zero_for_an_unknown_sunlit_fraction() {
+    let planes = four_planes();
+    let p = pv::System::<4>::from_slice(&planes[..2], pv::Inverter::pvwatts(9_000.0, 0.96).unwrap()).unwrap();
+    let s = SunPosition { sunlit_fraction: f64::NAN, ..sun::position(berlin(), at(2026, 6, 21, 11, 0)) };
+    let b = p.breakdown(s, pv::Weather::from_ghi(800.0, 20.0, 2.0), Grade::Forecast);
+    assert!(b.ac_w.is_nan());
+    assert_eq!(b.arrays[2..], [pv::ArrayBreakdown::UNUSED; 2]);
+}
+
+#[test]
+fn the_night_sun_is_dark_and_the_unknown_sun_is_nan_everywhere() {
+    let site = berlin();
+    let flat = Surface::new(30.0, 180.0).unwrap();
+    let c = Components { ghi: 600.0, dni: 500.0, dhi: 200.0 };
+    let atmosphere = irradiance::Rest2Atmosphere {
+        pressure_pa: 101_325.0,
+        albedo: 0.2,
+        angstrom_alpha: 1.3,
+        angstrom_beta: 0.06,
+        ozone_atm_cm: 0.33,
+        precipitable_water_cm: 2.0,
+        no2_atm_cm: 0.0002,
+    };
+    let plant = pv::System::<4>::from_slice(&four_planes(), pv::Inverter::pvwatts(9_000.0, 0.96).unwrap())
+        .unwrap()
+        .with_horizon(pv::Horizon::new(&[5.0; 8]).unwrap());
+    let weather = [
+        pv::Weather::from_ghi(600.0, 20.0, 2.0),
+        pv::Weather::from_ghi(600.0, 20.0, 2.0).with_clear_sky(800.0, irradiance::Resolution::Hourly),
+        pv::Weather::from_components(c, 20.0, 2.0),
+    ];
+    let values = |s: SunPosition| -> Vec<f64> {
+        let poa = |p: irradiance::PlaneOfArray| [p.beam, p.circumsolar, p.sky_diffuse, p.ground_diffuse];
+        let comp = |c: Components| [c.ghi, c.dni, c.dhi];
+        let mut v = vec![irradiance::clear_sky_haurwitz(s)];
+        v.extend(comp(irradiance::clear_sky_ineichen(s, site, 3.0)));
+        v.extend(comp(irradiance::clear_sky_rest2(s, atmosphere)));
+        v.extend(comp(irradiance::erbs(600.0, s)));
+        v.extend(comp(irradiance::engerer2(600.0, 800.0, s, irradiance::Resolution::Hourly)));
+        v.extend(comp(irradiance::yang4(600.0, 800.0, s, 0.4)));
+        for f in [irradiance::isotropic, irradiance::hay_davies, irradiance::hdkr, irradiance::perez] {
+            v.extend(poa(f(c, s, flat, 0.2)));
+        }
+        for w in weather {
+            for g in GRADES {
+                let b = plant.breakdown(s, w, g);
+                v.extend([b.ac_w, b.dc_w, b.ac_inverter_w, b.clipped_w, b.curtailed_w]);
+                v.extend(comp(b.components));
+                for a in b.arrays {
+                    v.extend(poa(a.poa));
+                    v.extend([a.effective_w_m2, a.dc_w, a.dc_after_losses_w]);
+                }
+            }
+        }
+        v
+    };
+    assert!(SunPosition::NIGHT.apparent_elevation_deg.is_finite() && !SunPosition::NIGHT.is_up());
+    for (i, v) in values(SunPosition::NIGHT).into_iter().enumerate() {
+        assert_eq!(v.to_bits(), 0f64.to_bits(), "value {i} at night: {v}");
+    }
+    for (i, v) in values(SunPosition::NAN).into_iter().enumerate() {
+        assert!(v.is_nan(), "value {i} for an unknown sun: {v}");
+    }
+}
+
 #[test]
 fn one_array_is_a_list_of_one() {
     let s = sun::position(berlin(), at(2026, 6, 21, 11, 0));
     let w = pv::Weather::from_ghi(850.0, 24.0, 2.0);
     let one: pv::System = plant(35.0, 180.0);
-    let [a] = *one.arrays();
+    let a = one.arrays()[0];
     let again = pv::System::new([a], *one.inverter());
     for g in GRADES {
         assert_eq!(one.ac_power(s, w, g), again.ac_power(s, w, g));

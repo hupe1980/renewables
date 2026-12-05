@@ -12,7 +12,7 @@ The default build has no dependencies. For a microcontroller, take float math fr
 `libm` instead of the standard library:
 
 ```toml
-renewables = { version = "0.3", default-features = false, features = ["libm"] }
+renewables = { version = "0.4", default-features = false, features = ["libm"] }
 ```
 
 ## A roof
@@ -64,6 +64,27 @@ let [e, w] = b.arrays; // each array's irradiance, temperature and DC
 
 The arrays share the inverter: their DC adds up before it clips. The horizon removes the
 direct sun while it is behind hills, trees or houses (`b.horizon_hides_sun`).
+
+## A plant from a configuration file
+
+When the number of planes is known only at run time, give a capacity and a slice: one
+type for 1 to `N` arrays, no allocation.
+
+```rust,hide_lines=1 2 3 4 5 9 10
+# use renewables::{Site, Surface, UtcTime, pv, sun};
+# let sun = sun::position(Site::new(52.52, 13.40, 34.0)?, UtcTime::from_ymd_hms(2026, 6, 21, 7, 0, 0)?);
+# let weather = pv::Weather::from_ghi(500.0, 18.0, 2.0);
+# let inverter = pv::Inverter::pvwatts(8_000.0, 0.96)?;
+# let planes_from_config = vec![pv::Array::new(Surface::new(30.0, 90.0)?, 5_000.0)?, pv::Array::new(Surface::new(30.0, 270.0)?, 5_000.0)?];
+let plant = pv::System::<4>::from_slice(&planes_from_config, inverter)?; // 1 to 4, else an Error
+let b = plant.breakdown(sun, weather, pv::Grade::Forecast);
+let used = &b.arrays[..plant.arrays().len()]; // the rest are ArrayBreakdown::UNUSED
+# assert_eq!(used.len(), 2);
+# Ok::<(), renewables::Error>(())
+```
+
+If the site itself is invalid, `sun::SunPosition::NIGHT` stands for a sun that is nowhere:
+every irradiance and power is 0.
 
 ## Why is my forecast low?
 

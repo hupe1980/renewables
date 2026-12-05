@@ -57,4 +57,4 @@ members = ["python"]
 
 # The crate and the Python package share one version.
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"

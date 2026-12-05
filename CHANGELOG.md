@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.0 (2026-12-05)
+
+### Added
+
+- `pv::System::from_slice`: a plant of 1 to `N` arrays known only at run time, one type
+  for every count; refuses 0 or more than `N`. Unused slots are never evaluated; their
+  breakdown is `pv::ArrayBreakdown::UNUSED`.
+- `sun::SunPosition::NIGHT` (every night-policy function returns 0) and
+  `SunPosition::NAN` (they return NaN).
+
+### Changed
+
+- `pv::System::arrays` returns `&[Array]`, the arrays in use (was `&[Array; N]`).
+- `Weather::with_clear_sky` and `clear_sky_haurwitz` say which clear sky Engerer2 needs.
+- Python: `System` takes 1 to 8 arrays through `from_slice`; the refusal reads
+  `arrays = 9 is outside [1, 8]`. Results are unchanged.
+
 ## 0.3.0 (2026-12-05)
 
 ### Added

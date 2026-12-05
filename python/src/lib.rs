@@ -63,15 +63,6 @@ type NewArgs<'py, A> = PyResult<(A, Bound<'py, PyDict>)>;
 /// numpy's NaT as int64.
 const NAT: i64 = i64::MIN;
 
-const NAN_SUN: SunPosition = SunPosition {
-    apparent_elevation_deg: f64::NAN,
-    elevation_deg: f64::NAN,
-    azimuth_deg: f64::NAN,
-    dni_extra_w_m2: f64::NAN,
-    sunlit_fraction: f64::NAN,
-    solar_time_h: f64::NAN,
-};
-
 fn floats_out<'py>(py: Python<'py>, values: &[f64]) -> PyResult<Bound<'py, PyByteArray>> {
     PyByteArray::new_with(py, values.len() * 8, |buf| {
         for (chunk, v) in buf.chunks_exact_mut(8).zip(values) {
@@ -378,7 +369,7 @@ fn sun_position(
                         Some(t) => {
                             sun::position_with(site, t, air, delta_t_s.unwrap_or_else(|| sun::delta_t(t)))
                         }
-                        None => NAN_SUN,
+                        None => SunPosition::NAN,
                     })
                     .collect()
             })
@@ -406,7 +397,10 @@ fn sun_position(
                 })
                 .collect::<PyResult<Vec<_>>>()?;
             py.detach(|| {
-                spans.iter().map(|s| s.map_or(NAN_SUN, |(a, b)| sun::position_during(site, a, b))).collect()
+                spans
+                    .iter()
+                    .map(|s| s.map_or(SunPosition::NAN, |(a, b)| sun::position_during(site, a, b)))
+                    .collect()
             })
         }
     };
@@ -443,7 +437,7 @@ fn sun_from_angles(
         .enumerate()
         .map(|(i, &t)| {
             if t == NAT {
-                return Ok(NAN_SUN);
+                return Ok(SunPosition::NAN);
             }
             let t = time(t)?;
             let at = |v: &[f64]| v.get(i).copied().unwrap_or(f64::NAN);
@@ -679,7 +673,7 @@ fn yang4<'py>(
     let mut k = BTreeMap::new();
     for (h, samples) in hours {
         let mid = match &given {
-            Some(m) => m.get(&h).copied().unwrap_or(NAN_SUN),
+            Some(m) => m.get(&h).copied().unwrap_or(SunPosition::NAN),
             None => sun::position(sun.site, time(h.saturating_sub(HOUR_NS / 2))?),
         };
         k.insert(h, irradiance::hourly_diffuse_fraction(samples, mid));
@@ -1103,54 +1097,8 @@ impl Horizon {
 
 const MAX_ARRAYS: usize = 8;
 
-macro_rules! plants {
-    ($($n:literal => $v:ident),+) => {
-        #[derive(Clone, Copy)]
-        enum Plant { $($v(pv::System<$n>)),+ }
-
-        impl Plant {
-            fn new(arrays: &[pv::Array], inverter: pv::Inverter) -> PyResult<Self> {
-                match arrays.len() {
-                    $($n => Ok(Plant::$v(pv::System::new(
-                        <[pv::Array; $n]>::try_from(arrays).map_err(|_| refuse("arrays".into()))?, inverter))),)+
-                    n => Err(refuse(format!("{n} arrays: between 1 and {MAX_ARRAYS} on one inverter"))),
-                }
-            }
-
-            fn map(self, limit: Option<f64>, horizon: Option<pv::Horizon>) -> PyResult<Self> {
-                Ok(match self {
-                    $(Plant::$v(mut s) => {
-                        if let Some(l) = limit { s = s.with_export_limit(l).map_err(refused)?; }
-                        if let Some(h) = horizon { s = s.with_horizon(h); }
-                        Plant::$v(s)
-                    })+
-                })
-            }
-
-            fn ac_power(&self, sun: SunPosition, w: Weather, g: Grade) -> f64 {
-                match self { $(Plant::$v(s) => s.ac_power(sun, w, g)),+ }
-            }
-
-            fn breakdown(&self, sun: SunPosition, w: Weather, g: Grade, out: &mut Table) {
-                match self { $(Plant::$v(s) => out.push(&s.breakdown(sun, w, g))),+ }
-            }
-
-            fn arrays(&self) -> Vec<pv::Array> {
-                match self { $(Plant::$v(s) => s.arrays().to_vec()),+ }
-            }
-
-            fn export_limit_w(&self) -> Option<f64> {
-                match self { $(Plant::$v(s) => s.export_limit_w()),+ }
-            }
-
-            fn horizon(&self) -> Option<pv::Horizon> {
-                match self { $(Plant::$v(s) => s.horizon().copied()),+ }
-            }
-        }
-    };
-}
-
-plants!(1 => One, 2 => Two, 3 => Three, 4 => Four, 5 => Five, 6 => Six, 7 => Seven, 8 => Eight);
+/// Every plant: 1 to `MAX_ARRAYS` arrays, one type.
+type Plant = pv::System<MAX_ARRAYS>;
 
 /// The breakdown's columns, in order.
 #[derive(Default)]
@@ -1161,14 +1109,14 @@ struct Table {
 }
 
 impl Table {
-    fn push<const N: usize>(&mut self, b: &Breakdown<N>) {
+    fn push<const N: usize>(&mut self, b: &Breakdown<N>, arrays: usize) {
         let mut row: Vec<(String, f64)> = vec![
             ("ghi".into(), b.components.ghi),
             ("dni".into(), b.components.dni),
             ("dhi".into(), b.components.dhi),
             ("horizon_hides_sun".into(), f64::from(u8::from(b.horizon_hides_sun))),
         ];
-        for (i, a) in b.arrays.iter().enumerate() {
+        for (i, a) in b.arrays.iter().take(arrays).enumerate() {
             row.extend([
                 (format!("poa_beam_{i}"), a.poa.beam),
                 (format!("poa_circumsolar_{i}"), a.poa.circumsolar),
@@ -1288,14 +1236,20 @@ impl System {
         horizon: Option<&Horizon>,
     ) -> PyResult<Self> {
         let arrays: Vec<pv::Array> = arrays.iter().map(|a| a.0).collect();
-        let plant = Plant::new(&arrays, inverter.inner)?.map(export_limit_w, horizon.map(|h| h.0))?;
+        let mut plant = Plant::from_slice(&arrays, inverter.inner).map_err(refused)?;
+        if let Some(limit) = export_limit_w {
+            plant = plant.with_export_limit(limit).map_err(refused)?;
+        }
+        if let Some(h) = horizon {
+            plant = plant.with_horizon(h.0);
+        }
         Ok(Self(plant, *inverter))
     }
 
     /// The arrays.
     #[getter]
     fn arrays(&self) -> Vec<Array> {
-        self.0.arrays().into_iter().map(Array).collect()
+        self.0.arrays().iter().copied().map(Array).collect()
     }
 
     /// The inverter.
@@ -1313,7 +1267,7 @@ impl System {
     /// The horizon, if any.
     #[getter]
     fn horizon(&self) -> Option<Horizon> {
-        self.0.horizon().map(Horizon)
+        self.0.horizon().copied().map(Horizon)
     }
 
     /// AC power, W, per sample.
@@ -1363,13 +1317,14 @@ impl System {
         let mut table = Table::default();
         py.detach(|| {
             for (&s, &w) in sun.positions.iter().zip(&inputs.weather) {
-                plant.breakdown(s, w, g, &mut table);
+                table.push(&plant.breakdown(s, w, g), plant.arrays().len());
             }
         });
         let dict = PyDict::new(py);
         if table.names.is_empty() {
             // No samples: the column names of one NaN sample, with no values.
-            plant.breakdown(NAN_SUN, Weather::from_ghi(f64::NAN, f64::NAN, f64::NAN), g, &mut table);
+            let nan = Weather::from_ghi(f64::NAN, f64::NAN, f64::NAN);
+            table.push(&plant.breakdown(SunPosition::NAN, nan, g), plant.arrays().len());
             table.values.iter_mut().for_each(Vec::clear);
         }
         for (name, values) in table.names.iter().zip(&table.values) {
@@ -1396,9 +1351,16 @@ impl System {
         ghi_clear: Option<&Bound<'_, PyAny>>,
         resolution_name: Option<&str>,
     ) -> PyResult<Fit> {
-        let Plant::One(system) = self.0 else {
+        let &[array] = self.0.arrays() else {
             return Err(refuse("fit takes a plant with one array".into()));
         };
+        let mut system = pv::System::new([array], self.0.inverter().to_owned());
+        if let Some(limit) = self.0.export_limit_w() {
+            system = system.with_export_limit(limit).map_err(refused)?;
+        }
+        if let Some(&h) = self.0.horizon() {
+            system = system.with_horizon(h);
+        }
         let inputs = Inputs::read(py, sun, ghi, dni, dhi, ghi_clear, resolution_name, t_air_c, wind_m_s)?;
         take!(columns(py, sun, &[("ac_w", ac_w)])?; ac);
         let observations: Vec<pv::Observation> = sun

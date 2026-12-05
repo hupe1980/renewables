@@ -28,7 +28,7 @@ weight = 80
 | Clear sky, REST2 (aerosols, water, ozone, NO₂) | `irradiance::clear_sky_rest2`, `Rest2Atmosphere` | bsrn `rest2_model` | ✅ 1e-15 relative |
 | Airmass, Kasten–Young; pressure | `atmosphere::airmass_relative`, `airmass_absolute`, `pressure_at_altitude` | pvlib `atmosphere` | ✅ |
 | Incidence-angle modifiers: physical, Martin–Ruiz | `pv::iam::physical`, `martin_ruiz` | pvlib `iam` | ✅ |
-| Plant chain: several arrays, export limit, horizon, two grades | `pv::System` | pvlib composition (`pvwatts_multi`) | ✅ 1e-9 relative |
+| Plant chain: several arrays (a fixed or run-time count), export limit, horizon, two grades | `pv::System`, `System::from_slice` | pvlib composition (`pvwatts_multi`) | ✅ 1e-9 relative |
 | Interval-mean sun position | `sun::position_during` | one-minute sub-sampling | ✅ day within 1 % |
 | Horizon profile | `pv::Horizon` | hand-built cases | ✅ |
 | Wind power curve: linear, cut-in, cut-out, interval means | `wind::PowerCurve`, `Averaging` | windpowerlib `power_curve`; the 0.1 m/s grid by hand | ✅ 1e-12 relative |

@@ -89,6 +89,10 @@ The weather decides the decomposition, as in Rust:
 | `ghi`, `ghi_clear`, `resolution` | Engerer2 | Erbs |
 | `ghi`, `dni`, `dhi` | as given | as given |
 
+`ghi_clear` is the site's clear sky: `clear_sky_ineichen` with the site's Linke turbidity,
+`clear_sky_rest2`, or the provider's clear-sky field; Haurwitz ignores altitude and
+turbidity.
+
 `grade="settlement"` is reproducible with pvlib and frozen within a major version; see
 [How it works](@/docs/how-it-works.md).
 

@@ -5,8 +5,8 @@
 What a PV plant or a wind turbine produces from the weather, in Rust.
 
 - **PV:** NREL SPA sun position; Ineichen and REST2 clear sky; Erbs, Engerer2 and YANG4
-  decomposition; Perez transposition; cell temperature; PVWatts with several arrays on one
-  inverter, a horizon and an export limit; correct interval means.
+  decomposition; Perez transposition; cell temperature; PVWatts with up to `N` arrays on one
+  inverter (the count fixed or read from a file), a horizon and an export limit; correct interval means.
 - **Measured data:** BSRN quality control, clear-sky detection, the plant's orientation and
   kWp fitted to its meter, the performance ratio (IEC 61724-1 and weather-corrected), the
   variability index.
@@ -117,7 +117,7 @@ assert!(mean_w < curve.interval_mean(&minutes, Averaging::CurveAtMeanSpeed));
 | `irradiance` | extraterrestrial (Spencer); Haurwitz, Ineichen and REST2 clear sky; Erbs, Engerer2 and YANG4 decomposition; isotropic, Hay–Davies, HDKR and Perez transposition; ground reflection | `get_extra_radiation`, `clearsky.haurwitz`, `clearsky.ineichen`, `erbs`, `isotropic`, `haydavies`, `reindl`, `perez`, `get_ground_diffuse`; bsrn `engerer2_separation`, `yang4_separation`, `rest2_model` |
 | `quality` | BSRN limits (physically possible, extremely rare) for GHI, DNI, DHI; closure; diffuse ratio; clear-sky detection (Reno–Hansen, Jordan–Hansen limits); variability index | bsrn `qc.ppl`, `qc.erl`, `qc.closure`, `qc.diff_ratio`; pvlib `detect_clearsky`; pvanalytics `variability_index` |
 | `pv::temperature`, `pv::iam` | Ross, Faiman, SAPM; physical (Fresnel) and Martin–Ruiz incidence-angle modifiers | `temperature.ross`, `faiman`, `sapm_cell`; `iam.physical`, `iam.martin_ruiz` |
-| `pv` | PVWatts DC (with Marion's low-light correction), losses, inverter; `System` with several arrays, a horizon and an export limit; performance ratio, plain and temperature-corrected; orientation and kWp fitted to a meter | `pvwatts_dc`, `pvwatts_losses`, `inverter.pvwatts`, `pvwatts_multi`; pvanalytics `performance_ratio_nrel`, `infer_orientation_fit_pvwatts` |
+| `pv` | PVWatts DC (with Marion's low-light correction), losses, inverter; `System` with several arrays (`from_slice` when the count comes from a file), a horizon and an export limit; performance ratio, plain and temperature-corrected; orientation and kWp fitted to a meter | `pvwatts_dc`, `pvwatts_losses`, `inverter.pvwatts`, `pvwatts_multi`; pvanalytics `performance_ratio_nrel`, `infer_orientation_fit_pvwatts` |
 | `wind` | power curve (linear, cut-in, cut-out), interval means by a named `Averaging`, the curve at the site's density (Svenningsen); wind speed at hub height (log law, power law); density-normalised wind speed | windpowerlib `power_curve`, `power_curve_density_correction`, `logarithmic_profile`, `hellman`; OpenOA `air_density_adjusted_wind_speed` |
 
 Each step is a plain function you can call alone. `pv::System` runs them for a plant
@@ -131,7 +131,8 @@ Each step is a plain function you can call alone. `pv::System` runs them for a p
 Both run Erbs, Perez 1990, the physical IAM, Faiman, PVWatts and the PVWatts inverter
 (pvlib's `ModelChain(transposition_model='perez', aoi_model='physical')`, to 1e-9
 relative). With `Weather::from_ghi(…).with_clear_sky(clear, Resolution::Hourly)` the
-forecast grade splits with Engerer2 instead; the settlement grade ignores the clear sky.
+forecast grade splits with Engerer2 instead; give it the site's clear sky (Ineichen with a
+Linke turbidity, REST2, or the provider's), not Haurwitz. The settlement grade ignores it.
 
 ## Conventions
 
@@ -147,7 +148,7 @@ forecast grade splits with Engerer2 instead; the settlement grade ignores the cl
 | Wind | m/s at hub height; air density kg/m³; relative humidity a fraction 0–1 |
 
 Night is exact: with the sun's apparent elevation at or below 0°, every irradiance and
-power is 0. NaN in gives NaN out, never a plausible number. Physics functions never panic
+power is 0; `SunPosition::NIGHT` is such a sun, for a slot with no valid site. NaN in gives NaN out, never a plausible number. Physics functions never panic
 and never fail; constructors and the series functions return an `Error` that names the
 value and the allowed range.
 

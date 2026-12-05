@@ -108,7 +108,9 @@ pub fn extraterrestrial(t: UtcTime) -> f64 {
 
 /// Clear-sky GHI in W/m² by Haurwitz (1945): `1098 · cos z · exp(−0.059 / cos z)` with the
 /// apparent zenith (pvlib's `clearsky.haurwitz`). Ignores the atmosphere's state (aerosols,
-/// water vapour) and altitude; a rough envelope, not a forecast.
+/// water vapour) and altitude; a rough envelope, not a forecast. For
+/// [`engerer2`]'s and [`yang4`]'s clear sky, prefer [`clear_sky_ineichen`] with the site's
+/// Linke turbidity, or [`clear_sky_rest2`].
 #[must_use]
 pub fn clear_sky_haurwitz(sun: SunPosition) -> f64 {
     if let Some(v) = night(sun) {

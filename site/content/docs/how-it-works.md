@@ -73,6 +73,10 @@ enhancement, with coefficients fitted for the data's averaging period (Bright an
 2019). Give the weather its clear sky (`Weather::from_ghi(…).with_clear_sky(clear,
 Resolution::Hourly)`) and the forecast grade splits with Engerer2; the settlement grade
 stays with Erbs, which pvlib reproduces. `breakdown(…).decomposition` says which ran.
+The clear sky should be the site's: Ineichen with the site's Linke turbidity, REST2, or the
+weather provider's clear-sky field. Haurwitz ignores altitude and turbidity. Under a
+clear, low winter sun Engerer2 finds more beam than Erbs, which overstates the diffuse
+share there, so a south roof's clear January day comes out about 8 % higher.
 
 ## 3. Transposition: onto the module
 

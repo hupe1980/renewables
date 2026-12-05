@@ -159,6 +159,25 @@ proptest! {
             }
         }
     }
+
+    #[test]
+    fn from_slice_never_panics_and_matches_the_fixed_plant(s in sun_any(), ghi in any_f64(), surface in surface_any(), n in 0usize..=6) {
+        let inverter = pv::Inverter::pvwatts(8_000.0, 0.96).unwrap();
+        let planes = [pv::Array::new(surface, 4_000.0).unwrap(); 6];
+        let plant = pv::System::<4>::from_slice(&planes[..n], inverter);
+        prop_assert_eq!(plant.is_ok(), (1..=4).contains(&n));
+        if let Ok(plant) = plant {
+            let w = pv::Weather::from_ghi(ghi, 20.0, 2.0);
+            let fixed = match n {
+                1 => pv::System::new([planes[0]], inverter).ac_power(s, w, Grade::Forecast),
+                2 => pv::System::new([planes[0]; 2], inverter).ac_power(s, w, Grade::Forecast),
+                3 => pv::System::new([planes[0]; 3], inverter).ac_power(s, w, Grade::Forecast),
+                _ => pv::System::new([planes[0]; 4], inverter).ac_power(s, w, Grade::Forecast),
+            };
+            let got = plant.ac_power(s, w, Grade::Forecast);
+            prop_assert!(got.to_bits() == fixed.to_bits(), "{got} vs {fixed}");
+        }
+    }
 }
 
 proptest! {

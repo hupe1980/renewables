@@ -95,7 +95,8 @@ class System:
     and horizon.
 
     Weather is given per sample as GHI alone, GHI with a clear-sky GHI (`ghi_clear` and
-    `resolution`: Engerer2 in the forecast grade), or GHI, DNI and DHI. Scalars broadcast.
+    `resolution`: Engerer2 in the forecast grade; give the site's clear sky, Ineichen or
+    REST2, not Haurwitz), or GHI, DNI and DHI. Scalars broadcast.
     """
 
     __slots__ = ("_native",)

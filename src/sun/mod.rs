@@ -36,6 +36,30 @@ pub struct SunPosition {
 }
 
 impl SunPosition {
+    /// The sun is nowhere: below the horizon (−90°), sunlit fraction 0, every field finite.
+    /// Every function under the night policy returns exactly 0 for it, whatever the
+    /// weather. For a site [`Site::new`] refuses, when the caller must still evaluate a
+    /// slot.
+    pub const NIGHT: Self = Self {
+        apparent_elevation_deg: -90.0,
+        elevation_deg: -90.0,
+        azimuth_deg: 0.0,
+        dni_extra_w_m2: irradiance::SOLAR_CONSTANT_W_M2,
+        sunlit_fraction: 0.0,
+        solar_time_h: 0.0,
+    };
+
+    /// The sun is unknown: every field NaN, so every function that depends on it returns
+    /// NaN (NaN in, NaN out). For a missing timestamp.
+    pub const NAN: Self = Self {
+        apparent_elevation_deg: f64::NAN,
+        elevation_deg: f64::NAN,
+        azimuth_deg: f64::NAN,
+        dni_extra_w_m2: f64::NAN,
+        sunlit_fraction: f64::NAN,
+        solar_time_h: f64::NAN,
+    };
+
     /// Apparent zenith angle, degrees: `90 − apparent_elevation_deg`.
     #[must_use]
     pub fn apparent_zenith_deg(self) -> f64 {

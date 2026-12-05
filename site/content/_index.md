@@ -16,11 +16,11 @@ a = "From you. renewables does no I/O: pass GHI, air temperature and wind from a
 
 [[extra.faq]]
 q = "Does it handle east-west roofs and hourly forecasts?"
-a = "Yes. A pv::System takes several arrays behind one inverter, an optional horizon profile and an export limit. For forecast values that are means over an interval, sun::position_during places the sun in the sunlit part of the interval, so the sunrise and sunset hours are not lost; a clear day's energy stays within 1 % of a one-minute simulation."
+a = "Yes. A pv::System takes several arrays behind one inverter, an optional horizon profile and an export limit; System::from_slice builds it from a list read at run time (1 to N planes, one type). For forecast values that are means over an interval, sun::position_during places the sun in the sunlit part of the interval, so the sunrise and sunset hours are not lost; a clear day's energy stays within 1 % of a one-minute simulation."
 
 [[extra.faq]]
 q = "Which decomposition model does it use?"
-a = "Erbs when all you have is GHI, as pvlib does. With a clear-sky GHI, Engerer2 (Bright and Engerer 2019, one-minute to hourly coefficients) splits better: Weather::from_ghi(..).with_clear_sky(clear, resolution) makes the forecast grade use it; the settlement grade stays with Erbs. On one-minute data, yang4 splits better still, and clear_sky_rest2 gives the clear sky from aerosols and water vapour instead of one turbidity number."
+a = "Erbs when all you have is GHI, as pvlib does. With a clear-sky GHI, Engerer2 (Bright and Engerer 2019, one-minute to hourly coefficients) splits better: Weather::from_ghi(..).with_clear_sky(clear, resolution) makes the forecast grade use it, with the site's clear sky (Ineichen with a Linke turbidity, REST2 or the provider's), not Haurwitz; the settlement grade stays with Erbs. On one-minute data, yang4 splits better still, and clear_sky_rest2 gives the clear sky from aerosols and water vapour instead of one turbidity number."
 
 [[extra.faq]]
 q = "Can it check measured irradiance?"

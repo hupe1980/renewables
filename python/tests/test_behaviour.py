@@ -118,8 +118,12 @@ def test_refusals_name_the_value() -> None:
         irradiance.yang4(0.0, 0.0, rn.sun.position(BERLIN, DAY, interval="1h"))
     with pytest.raises(rn.Error, match="interval"):
         rn.sun.position(BERLIN, DAY, interval="1 fortnight")
-    with pytest.raises(rn.Error, match="arrays"):
+    with pytest.raises(rn.Error, match=r"arrays = 0 is outside \[1, 8\]"):
         pv.System([], pv.Inverter(8_000))
+    south = pv.Array(rn.Surface(30, 180), 1_000)
+    with pytest.raises(rn.Error, match=r"arrays = 9 is outside \[1, 8\]"):
+        pv.System([south] * 9, pv.Inverter(8_000))
+    assert len(pv.System([south] * 8, pv.Inverter(8_000)).arrays) == 8
     with pytest.raises(rn.Error, match="one array"):
         east_west().fit(sun, ac_w=0.0, ghi=0.0, t_air_c=20.0, wind_m_s=2.0)
     with pytest.raises(TypeError, match="datetimes"):

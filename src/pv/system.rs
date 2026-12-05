@@ -249,6 +249,11 @@ impl Weather {
     /// ignores it. Ignored for [`from_components`](Self::from_components), which needs no
     /// split.
     ///
+    /// Give the site's clear sky: [`clear_sky_ineichen`](crate::irradiance::clear_sky_ineichen)
+    /// with its Linke turbidity, [`clear_sky_rest2`](crate::irradiance::clear_sky_rest2), or
+    /// the provider's; Haurwitz ignores altitude and turbidity. Under a clear, low winter sun
+    /// Engerer2 finds more beam than Erbs (a clear January day at 52° N: about +8 %).
+    ///
     /// ```
     /// use renewables::irradiance::{self, Resolution};
     /// use renewables::{Site, Surface, UtcTime, pv, sun};
@@ -321,6 +326,19 @@ pub struct ArrayBreakdown {
     pub dc_after_losses_w: f64,
 }
 
+impl ArrayBreakdown {
+    /// A slot the plant does not use ([`System::from_slice`] with fewer arrays than its
+    /// capacity): every value 0.
+    pub const UNUSED: Self = Self {
+        poa: PlaneOfArray::NIGHT,
+        iam: 0.0,
+        effective_w_m2: 0.0,
+        cell_temperature_c: 0.0,
+        dc_w: 0.0,
+        dc_after_losses_w: 0.0,
+    };
+}
+
 /// Every intermediate value of one evaluation, in the order the chain computes them.
 /// `ac_w` is what [`System::ac_power`] returns.
 ///
@@ -338,7 +356,8 @@ pub struct Breakdown<const N: usize = 1> {
     pub decomposition: Decomposition,
     /// `true` when the system's horizon hides the sun: beam and circumsolar are 0.
     pub horizon_hides_sun: bool,
-    /// Each array, in the order given to [`System::new`].
+    /// Each array, in the order given to [`System::new`] or [`System::from_slice`]; slots
+    /// past the plant's array count are [`ArrayBreakdown::UNUSED`].
     pub arrays: [ArrayBreakdown; N],
     /// DC power into the inverter, W: the sum of the arrays' DC after losses.
     pub dc_w: f64,
@@ -354,7 +373,9 @@ pub struct Breakdown<const N: usize = 1> {
     pub ac_w: f64,
 }
 
-/// A PV plant: `N` arrays behind one inverter, with an optional export limit and horizon.
+/// A PV plant: up to `N` arrays behind one inverter, with an optional export limit and
+/// horizon. [`System::new`] takes exactly `N`; [`System::from_slice`] takes 1 to `N`
+/// arrays known only at run time (a plant read from a file), with one type for every count.
 ///
 /// ```
 /// use renewables::{Site, Surface, UtcTime, pv, sun};
@@ -373,6 +394,21 @@ pub struct Breakdown<const N: usize = 1> {
 /// ```
 ///
 /// One array is a list of one: `pv::System::new([roof], inverter)`, of type `pv::System`.
+///
+/// A plant read from a configuration, with up to four planes:
+///
+/// ```
+/// use renewables::{Surface, pv};
+/// # fn planes() -> Result<Vec<pv::Array>, renewables::Error> {
+/// #     Ok(vec![pv::Array::new(Surface::new(30.0, 90.0)?, 5_000.0)?, pv::Array::new(Surface::new(30.0, 270.0)?, 5_000.0)?])
+/// # }
+/// let planes: Vec<pv::Array> = planes()?;
+/// let plant = pv::System::<4>::from_slice(&planes, pv::Inverter::pvwatts(8_000.0, 0.96)?)?;
+/// assert_eq!(plant.arrays().len(), 2);
+/// assert!(pv::System::<4>::from_slice(&[], pv::Inverter::pvwatts(8_000.0, 0.96)?).is_err());
+/// # Ok::<(), renewables::Error>(())
+/// ```
+///
 /// The grade is required:
 ///
 /// ```compile_fail
@@ -388,9 +424,18 @@ pub struct Breakdown<const N: usize = 1> {
 /// # use renewables::pv;
 /// let plant = pv::System::<0>::new([], pv::Inverter::pvwatts(1.0, 0.96).unwrap());
 /// ```
+///
+/// Nor with a capacity of none:
+///
+/// ```compile_fail
+/// # use renewables::pv;
+/// let plant = pv::System::<0>::from_slice(&[], pv::Inverter::pvwatts(1.0, 0.96).unwrap());
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct System<const N: usize = 1> {
     pub(super) arrays: [Array; N],
+    /// Arrays in use, 1 to `N`; the slots after them are never evaluated.
+    pub(super) len: usize,
     pub(super) inverter: Inverter,
     pub(super) export_limit_w: Option<f64>,
     pub(super) horizon: Option<Horizon>,
@@ -401,7 +446,28 @@ impl<const N: usize> System<N> {
     #[must_use]
     pub const fn new(arrays: [Array; N], inverter: Inverter) -> Self {
         const { assert!(N > 0, "a pv::System needs at least one array") };
-        Self { arrays, inverter, export_limit_w: None, horizon: None }
+        Self { arrays, len: N, inverter, export_limit_w: None, horizon: None }
+    }
+
+    /// A plant from 1 to `N` arrays, in order, and their inverter: `N` is the capacity, the
+    /// slice's length the plant. Equal in every output to [`new`](Self::new) with the same
+    /// arrays; the breakdown's slots past them are [`ArrayBreakdown::UNUSED`].
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OutOfRange`] (`"arrays"`) for an empty slice or more than `N` arrays.
+    pub fn from_slice(arrays: &[Array], inverter: Inverter) -> Result<Self, Error> {
+        const { assert!(N > 0, "a pv::System needs at least one array") };
+        let len = arrays.len();
+        let Some(&first) = arrays.first().filter(|_| len <= N) else {
+            #[allow(clippy::cast_precision_loss)]
+            return Err(Error::OutOfRange { what: "arrays", value: len as f64, min: 1.0, max: N as f64 });
+        };
+        let mut slots = [first; N];
+        for (slot, a) in slots.iter_mut().zip(arrays) {
+            *slot = *a;
+        }
+        Ok(Self { arrays: slots, len, inverter, export_limit_w: None, horizon: None })
     }
 
     /// Caps the delivered AC power at `limit_w` watts (≥ 0): a grid connection limit, or a
@@ -421,10 +487,11 @@ impl<const N: usize> System<N> {
         Self { horizon: Some(horizon), ..self }
     }
 
-    /// The arrays.
+    /// The arrays, in order: `N` from [`new`](Self::new), the slice's from
+    /// [`from_slice`](Self::from_slice).
     #[must_use]
-    pub const fn arrays(&self) -> &[Array; N] {
-        &self.arrays
+    pub fn arrays(&self) -> &[Array] {
+        self.arrays.get(..self.len).unwrap_or(&self.arrays)
     }
 
     /// The inverter.
@@ -467,7 +534,11 @@ impl<const N: usize> System<N> {
         }
         let (components, decomposition) = sunlit_components(sun, weather, grade, f);
         let hidden = self.horizon.is_some_and(|h| h.hides(sun));
-        let arrays = self.arrays.map(|a| array_chain(&a, components, sun, weather, grade, hidden));
+        let used = self.len;
+        let mut arrays: [ArrayBreakdown; N] = core::array::from_fn(|i| match self.arrays.get(i) {
+            Some(a) if i < used => array_chain(a, components, sun, weather, grade, hidden),
+            _ => ArrayBreakdown::UNUSED,
+        });
         let dc_w = arrays.iter().fold(0.0, |sum, a| sum + a.dc_after_losses_w);
 
         let inv = &self.inverter;
@@ -480,6 +551,15 @@ impl<const N: usize> System<N> {
         };
         #[allow(clippy::float_cmp)]
         let no_input = dc_w == 0.0;
+        for a in arrays.iter_mut().take(used) {
+            *a = ArrayBreakdown {
+                poa: a.poa.scaled(f),
+                effective_w_m2: a.effective_w_m2 * f,
+                dc_w: a.dc_w * f,
+                dc_after_losses_w: a.dc_after_losses_w * f,
+                ..*a
+            };
+        }
         Breakdown {
             sun,
             components: Components {
@@ -489,13 +569,7 @@ impl<const N: usize> System<N> {
             },
             decomposition,
             horizon_hides_sun: hidden,
-            arrays: arrays.map(|a| ArrayBreakdown {
-                poa: a.poa.scaled(f),
-                effective_w_m2: a.effective_w_m2 * f,
-                dc_w: a.dc_w * f,
-                dc_after_losses_w: a.dc_after_losses_w * f,
-                ..a
-            }),
+            arrays,
             dc_w: dc_w * f,
             inverter_efficiency: if no_input { 0.0 } else { eta },
             clipped_w: clipped_w * f,
@@ -511,13 +585,12 @@ impl<const N: usize> System<N> {
             components: Components::NIGHT,
             decomposition: weather.decomposition(grade),
             horizon_hides_sun: false,
-            arrays: self.arrays.map(|_| ArrayBreakdown {
-                poa: PlaneOfArray::NIGHT,
-                iam: 0.0,
-                effective_w_m2: 0.0,
-                cell_temperature_c: weather.t_air_c,
-                dc_w: 0.0,
-                dc_after_losses_w: 0.0,
+            arrays: core::array::from_fn(|i| {
+                if i < self.len {
+                    ArrayBreakdown { cell_temperature_c: weather.t_air_c, ..ArrayBreakdown::UNUSED }
+                } else {
+                    ArrayBreakdown::UNUSED
+                }
             }),
             dc_w: 0.0,
             inverter_efficiency: 0.0,

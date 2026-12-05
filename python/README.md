@@ -6,7 +6,7 @@ windpowerlib, OpenOA), checked against committed fixtures on every build.
 
 - **PV:** NREL SPA sun position, also as interval means; Ineichen and REST2 clear sky;
   Erbs, Engerer2 and YANG4 decomposition; Perez transposition; cell temperature; PVWatts
-  with several arrays on one inverter, a horizon and an export limit.
+  with up to eight arrays on one inverter, a horizon and an export limit.
 - **Measured data:** BSRN quality control, clear-sky detection, the plant's orientation
   and kWp fitted to its meter, the performance ratio, the variability index.
 - **Wind:** power curves with cut-in and cut-out, density correction, the wind at hub
