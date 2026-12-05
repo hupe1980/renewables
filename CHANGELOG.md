@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0 (2026-12-05)
+
+### Added
+
+- The Python package `renewables` (`pip install renewables`): every model of the crate
+  over numpy arrays and pandas time indexes, `sun.from_angles` for solar positions from
+  elsewhere, picklable values; typed; one abi3 wheel per platform for CPython 3.11 and
+  later and wheels for free-threaded 3.14t and 3.15t; tested against the crate's
+  reference fixtures. The crate's API is unchanged.
+
 ## 0.2.0 (2026-12-05)
 
 ### Added

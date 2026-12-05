@@ -40,5 +40,9 @@ a = "About 1.4 microseconds per evaluation of a two-array plant, including the f
 
 [[extra.faq]]
 q = "Is it a replacement for pvlib?"
-a = "For the PV chain it covers, yes, with the same numbers. pvlib has many more models; renewables is the validated core for Rust services, embedded energy managers and WebAssembly, where Python is not an option."
+a = "For the PV chain it covers, yes, with the same numbers. pvlib has many more models; renewables is the validated core for Rust services, embedded energy managers and WebAssembly, and a fast, typed package for Python services that need only this chain."
+
+[[extra.faq]]
+q = "Can I use it from Python?"
+a = "Yes: pip install renewables. The same models over numpy arrays and pandas time indexes, typed, with the GIL released; results become data frames with .to_pandas(). One wheel per platform for CPython 3.11 and later, free-threaded builds included; its tests run against the same reference fixtures as the crate."
 +++

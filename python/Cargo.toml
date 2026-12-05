@@ -1,0 +1,30 @@
+[package]
+name = "renewables-python"
+version.workspace = true
+edition = "2024"
+rust-version = "1.85"
+description = "The Python package renewables: the crate behind a typed Python module"
+license = "MIT OR Apache-2.0"
+# The PyPI description.
+readme = "README.md"
+publish = false
+
+[lib]
+name = "renewables_python"
+crate-type = ["cdylib"]
+
+[dependencies]
+renewables = { path = ".." }
+# abi3: one wheel per platform for every CPython from 3.11 (the buffer protocol is in the
+# limited API from 3.11).
+pyo3 = { version = "0.30", features = ["abi3-py311"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"

@@ -15,7 +15,8 @@ What a PV plant or a wind turbine produces from the weather, in Rust.
 
 Every model equals its reference implementation (pvlib-python, bsrn, pvanalytics,
 windpowerlib, OpenOA), checked against committed fixtures on every `cargo test`. No I/O, no
-allocation, no dependencies; `no_std` with `libm`.
+allocation, no dependencies; `no_std` with `libm`. From Python: `pip install renewables`,
+the same models over numpy arrays and pandas time indexes.
 
 [Guide](https://hupe1980.github.io/renewables/docs/getting-started/) ·
 [How it works](https://hupe1980.github.io/renewables/docs/how-it-works/) ·
@@ -24,6 +25,7 @@ allocation, no dependencies; `no_std` with `libm`.
 [Measured data](https://hupe1980.github.io/renewables/docs/measured-data/) ·
 [Wind](https://hupe1980.github.io/renewables/docs/wind/) ·
 [Coming from pvlib](https://hupe1980.github.io/renewables/docs/pvlib/) ·
+[Python](https://hupe1980.github.io/renewables/docs/python/) ·
 [API](https://docs.rs/renewables)
 
 ```rust

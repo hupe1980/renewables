@@ -18,6 +18,7 @@ compiles the handover.
 |---|---|
 | `just doctor` | lists missing tools with the command that installs them |
 | `just test` | all tests with std and with libm, the ems migration check, every site example |
+| `just python` | the Python package: build, ruff, mypy --strict, stubtest, pytest, the Python examples |
 | `just lint` | fmt, clippy, rustdoc with warnings denied, the workflow policy |
 | `just ci` | everything CI gates on |
 | `just oracle` | regenerates the reference fixtures and SPA tables (needs `uv`) and checks them: flags, counts and headers identical, floats within 1e-12 |
@@ -49,9 +50,12 @@ compiles the handover.
   `GOLDEN` fails on any change; a change needs a CHANGELOG entry and a major bump.
 - **Licences.** pvlib is BSD-3 and may be read and cited. Never copy code from GPL/AGPL
   sources (Open-Meteo, solaR2, open-MaStR); reading them for ideas is fine.
+- **Python** wraps the crate and adds no model: arrays in, arrays out, `.to_pandas()`.
+  A new public model gets its Python function, stub, docstring and a fixture test in
+  `python/tests`. The crate and the package share the version in `[workspace.package]`.
 - **CI** runs only this crate's own checks; actions are pinned to full commit SHAs.
-  Releases go only through `release.yml` on a `v*` tag (trusted publishing, environment
-  `crates-io`).
+  Releases go only through `release.yml` on a `v*` tag (trusted publishing, environments
+  `crates-io` and `pypi`).
 
 ## Layout
 
@@ -70,7 +74,9 @@ tests/properties.rs  no panics, bounded output (proptest)
 tests/behaviour.rs   spec scenarios, NaN/night policy, refusals, golden values, ems expectations
 tests/interval.rs    interval means against one-minute sub-sampling
 tests/ems_migration.rs  ems-forecast's former model, the attribution ladder
+python/              the Python package (maturin, abi3): src/lib.rs the native module, renewables/ the typed API, tests/ against tests/fixtures
 tools/oracle/        uv scripts that write the fixtures
 tools/site-doctest.sh  runs every Rust example on the site
+tools/python-*       `just python`, the Python examples, the sdist rebuild check
 site/                Zola landing page and docs (published by .github/workflows/site.yml)
 ```

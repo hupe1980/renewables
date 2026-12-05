@@ -14,7 +14,7 @@
       "runtimePlatform": "Rust (std, no_std, wasm32)",
       "license": ["https://spdx.org/licenses/MIT.html", "https://spdx.org/licenses/Apache-2.0.html"],
       "url": "{{ config.base_url }}/",
-      "keywords": "PV forecast, photovoltaic yield, solar power, wind power curve, air density, pvlib, windpowerlib, solar position, NREL SPA, irradiance, Perez transposition, east-west roof, horizon shading, PVWatts, Rust, no_std, embedded"
+      "keywords": "PV forecast, photovoltaic yield, solar power, wind power curve, air density, pvlib, windpowerlib, solar position, NREL SPA, irradiance, Perez transposition, east-west roof, horizon shading, PVWatts, Rust, Python, numpy, no_std, embedded"
     },
     {
       "@type": "FAQPage",
@@ -37,7 +37,7 @@
 {% block content %}
 <div class="wrap">
   <section class="hero">
-    <p class="eyebrow">Rust crate · MIT or Apache-2.0 · experimental</p>
+    <p class="eyebrow">Rust crate and Python package · MIT or Apache-2.0 · experimental</p>
     <h1>Solar and wind power from the weather,<br>verified against pvlib and windpowerlib</h1>
     <p class="lede">renewables computes what a PV plant or a wind turbine produces from the
       weather, and checks what a plant measured. Every model equals its reference (pvlib-python,
@@ -48,7 +48,8 @@
       <a class="btn" href="{{ get_url(path='@/docs/how-it-works.md') }}">How it works</a>
       <a class="btn" href="{{ config.extra.docs_rs }}">API reference</a>
     </div>
-    <pre class="install"><code>cargo add renewables</code></pre>
+    <pre class="install"><code>cargo add renewables
+pip install renewables</code></pre>
   </section>
 
   <ul class="stats" aria-label="Key figures">

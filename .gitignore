@@ -24,3 +24,6 @@
 # The built documentation site
 /site/public/
 __pycache__/
+python/renewables/*.so
+python/renewables/*.pyd
+python/dist/

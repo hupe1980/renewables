@@ -7,5 +7,6 @@ page_template = "page.html"
 +++
 
 New to PV modelling? Read [How it works](@/docs/how-it-works.md) first. Coming from
-Python? [Coming from pvlib](@/docs/pvlib.md) maps every function. Every type and function
+pvlib? [Coming from pvlib](@/docs/pvlib.md) maps every function. From Python, use
+[the package](@/docs/python.md). Every type and function
 is documented in the [Rust API reference](https://docs.rs/renewables).

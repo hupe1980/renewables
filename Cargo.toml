@@ -1,6 +1,6 @@
 [package]
 name = "renewables"
-version = "0.2.0"
+version.workspace = true
 edition = "2024"
 rust-version = "1.85"
 description = "PV and wind power from weather and plant data, checked against pvlib, bsrn, pvanalytics, windpowerlib and OpenOA. no_std, no allocation, no dependencies."
@@ -50,3 +50,11 @@ float_cmp_const = "warn"
 
 [package.metadata.docs.rs]
 all-features = true
+
+# Own workspace root. `python` is the Python package; it is not published to crates.io.
+[workspace]
+members = ["python"]
+
+# The crate and the Python package share one version.
+[workspace.package]
+version = "0.3.0"

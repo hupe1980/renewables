@@ -5,7 +5,7 @@ export RUSTFLAGS := "-D warnings"
 default: ci
 
 # Everything CI gates on, runnable locally.
-ci: test lint no-std panic-free deny
+ci: test lint no-std panic-free deny python
 
 # Report the tools this repository needs, and how to install what is missing.
 doctor:
@@ -21,7 +21,7 @@ doctor:
         if rustup target list --installed 2>/dev/null | grep -qx "$t"; then echo "ok        target $t"; else echo "MISSING   target $t  →  rustup target add $t"; missing=1; fi
     done
     if rustup toolchain list 2>/dev/null | grep -q '^1.85'; then echo "ok        toolchain 1.85 (MSRV)"; else echo "MISSING   toolchain 1.85  →  rustup toolchain install 1.85.0 --profile minimal"; missing=1; fi
-    want uv "https://docs.astral.sh/uv/" "only to regenerate the pvlib fixtures"
+    need uv "https://docs.astral.sh/uv/"
     want zola "https://www.getzola.org" "only to build the site"
     want cargo-mutants "cargo install cargo-mutants --locked" "mutation testing before 1.0"
     exit $missing
@@ -43,6 +43,10 @@ fmt:
 
 deny:
     cargo deny check
+
+# The Python package: build, lint, type-check, test against the fixtures.
+python:
+    tools/python-check.sh
 
 # The default build has no dependencies; no_std builds for a Cortex-M and for wasm.
 no-std:

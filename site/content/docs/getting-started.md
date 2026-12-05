@@ -12,7 +12,7 @@ The default build has no dependencies. For a microcontroller, take float math fr
 `libm` instead of the standard library:
 
 ```toml
-renewables = { version = "0.2", default-features = false, features = ["libm"] }
+renewables = { version = "0.3", default-features = false, features = ["libm"] }
 ```
 
 ## A roof
