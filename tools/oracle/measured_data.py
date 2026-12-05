@@ -179,6 +179,8 @@ def orientation_fit():
         fit_tilt, fit_az, _ = pva_system.infer_orientation_fit_pvwatts(
             P(ac), cs["ghi"], cs["dhi"], cs["dni"], sp["apparent_zenith"], sp["azimuth"],
             temperature=P(t_air), wind_speed=P(wind), temperature_coefficient=gamma)
+        # scipy's optimizer differs across platforms in the 8th digit; 1e-4° is plenty for a bound.
+        fit_tilt, fit_az = round(float(fit_tilt), 4), round(float(fit_az), 4)
         for i in range(n):
             rows.append([case, int(times[i].timestamp()), lat, lon, alt, cs["ghi"].iloc[i], cs["dni"].iloc[i],
                          cs["dhi"].iloc[i], t_air[i], wind[i], ac[i], tilt, saz, pdc0, gamma, pac0, eta,

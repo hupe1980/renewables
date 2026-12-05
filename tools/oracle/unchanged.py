@@ -4,7 +4,8 @@ oracle scripts, in a git checkout).
 Headers, row counts and every non-numeric or integer cell must be identical. Floats may
 differ by 1e-12 relative: NumPy's transcendental functions round the last digits
 differently on different platforms (arm64 macOS and x86_64 Linux differ by up to 3e-13),
-far below every fixture's tolerance. A new, deleted or otherwise changed file fails.
+far below every fixture's tolerance. Values within 1e-30 of each other count as equal
+(both effectively zero). A new, deleted or otherwise changed file fails.
 """
 
 import csv
@@ -14,6 +15,7 @@ import subprocess
 import sys
 
 REL = 1e-12
+ABS = 1e-30
 
 
 def git(*args):
@@ -29,7 +31,7 @@ def same(a, b):
         return False
     if math.isnan(x) or math.isnan(y) or "." not in a + b and "e" not in a + b:
         return False  # NaN against a number, or two different integers or flags
-    return abs(x - y) <= REL * max(abs(x), abs(y))
+    return abs(x - y) <= REL * max(abs(x), abs(y)) + ABS
 
 
 def main():
