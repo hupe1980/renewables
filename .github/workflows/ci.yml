@@ -9,21 +9,98 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
 jobs:
-  rust:
+  test:
+    name: Test (std, libm, all features)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install 1.85.0 --profile minimal
-      - run: cargo +1.85.0 test --locked
-      - run: cargo test --locked
+      - run: cargo test --locked --all-features
+      # The libm math path against the same pvlib fixtures.
+      - run: cargo test --locked --no-default-features --features libm
+      - run: cargo test --locked --test ems_migration -- --ignored
+      # Every Rust example on the site compiles and runs.
+      - run: tools/site-doctest.sh
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: cargo fmt --all --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo doc --locked --no-deps
+      - run: cargo clippy --locked --all-targets --all-features
+      - run: cargo doc --locked --no-deps --all-features
         env:
-          RUSTDOCFLAGS: -Dwarnings
-      - run: rustup target add thumbv7em-none-eabihf
-      - run: cargo check --locked --lib --target thumbv7em-none-eabihf
+          RUSTDOCFLAGS: -D warnings
+      # Actions pinned to a full SHA, read-only permissions, no pull_request_target.
+      - name: Workflow policy
+        run: |
+          bad=0
+          for f in .github/workflows/*.yml; do
+            if grep -nE '^\s*-?\s*uses:\s' "$f" | grep -vE 'uses:\s+\./|@[0-9a-f]{40}(\s|$)'; then echo "::error file=$f::action not pinned to a full commit SHA"; bad=1; fi
+            if grep -nE '^\s*(-\s*)?pull_request_target\s*:?\s*$|^on:.*pull_request_target' "$f"; then echo "::error file=$f::pull_request_target is not allowed"; bad=1; fi
+            if ! grep -qE '^permissions:' "$f"; then echo "::error file=$f::no top-level permissions block"; bad=1; fi
+          done
+          exit $bad
+
+  targets:
+    name: no_std, wasm, MSRV, zero dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The default build has no dependencies
+        run: |
+          n=$(cargo tree --locked -e normal --depth 1 --prefix none | sort -u | wc -l)
+          test "$n" -eq 1 || { cargo tree -e normal --depth 1; exit 1; }
+      - run: rustup target add thumbv7em-none-eabihf wasm32-unknown-unknown
+      - run: cargo build --locked --lib --no-default-features --features libm --target thumbv7em-none-eabihf
+      - run: cargo build --locked --lib --target wasm32-unknown-unknown
+      - name: Neither std nor libm fails with the remedy
+        run: |
+          if cargo build --locked --lib --no-default-features 2> err.log; then exit 1; fi
+          grep -q 'enable the `std` feature' err.log
+      - name: No panic path in a Cortex-M release build
+        run: |
+          cargo build --locked --release --lib --no-default-features --features libm --target thumbv7em-none-eabihf
+          if nm target/thumbv7em-none-eabihf/release/librenewables.rlib 2>/dev/null | grep -iE 'panicking|panic_fmt|panic_bounds'; then exit 1; fi
+      # MSRV 1.85 for the default build, libm and jiff; `time` follows time's MSRV (1.88).
+      - run: rustup toolchain install 1.85.0 --profile minimal
+      - run: cargo +1.85.0 build --locked --lib --features libm,jiff
       - run: cargo package --locked
+
+  deny:
+    name: cargo deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check advisories bans licenses sources
+
+  oracle:
+    name: Reference fixtures regenerate byte for byte
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Regenerate
+        run: for s in spa_tables solar_position irradiance pv system p2 wind separation_qc measured_data; do uv run -q tools/oracle/$s.py; done
+      # Changed, new or deleted fixtures all fail: the committed files are the scripts' output.
+      - name: No difference
+        run: |
+          changes="$(git status --porcelain -- tests/fixtures src/sun/spa_tables.rs)"
+          if [ -n "$changes" ]; then echo "$changes"; git diff --stat -- tests/fixtures; exit 1; fi

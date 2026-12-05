@@ -1,0 +1,24 @@
+# `cargo deny check`: licences, advisories, bans and sources.
+#
+# The default build has no dependencies. `libm`, `jiff`, `time` and `chrono` are optional;
+# `all-features` makes this check cover them.
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+allow = ["Apache-2.0", "MIT"]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

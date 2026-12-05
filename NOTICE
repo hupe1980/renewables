@@ -1,0 +1,108 @@
+renewables
+Copyright (c) 2026 hupe1980. Licensed under MIT OR Apache-2.0.
+
+This crate ports models and checks them against pvlib-python, bsrn, pvanalytics,
+windpowerlib and OpenOA.
+No code of theirs is included; the models are reimplemented from the publications below,
+step by step as the references implement them, and the test fixtures are their outputs.
+
+pvlib-python 0.16.1 — BSD 3-Clause License
+  Copyright (c) 2023 pvlib python Contributors
+  Copyright (c) 2014 PVLIB python Development Team
+  Copyright (c) 2013 Sandia National Laboratories
+  https://github.com/pvlib/pvlib-python
+  The test fixtures in tests/fixtures/pvlib-0.16.1/ are pvlib's outputs.
+
+bsrn 0.2.1 — MIT License
+  Copyright (c) 2024 Dazhi Yang
+  https://github.com/dazhiyang/bsrn
+  The test fixtures in tests/fixtures/bsrn-0.2.1/ are bsrn's outputs. The Engerer2
+  coefficients in src/irradiance.rs are the published values of Bright and Engerer
+  (2019), as bsrn lists them.
+
+pvanalytics 0.2.2 — MIT License
+  Copyright (c) 2020 pvlib python Contributors
+  https://github.com/pvlib/pvanalytics
+  The test fixtures in tests/fixtures/pvanalytics-0.2.2/ are pvanalytics' outputs.
+
+windpowerlib 0.2.2 — MIT License
+  Copyright (c) 2019-2021 oemof developer group
+  https://github.com/wind-python/windpowerlib
+  The test fixtures in tests/fixtures/windpowerlib-0.2.2/ are windpowerlib's outputs.
+
+OpenOA 3.2 — BSD 3-Clause License
+  Copyright (c) 2022, Alliance for Sustainable Energy LLC
+  https://github.com/NREL/OpenOA
+  The test fixtures in tests/fixtures/openoa-3.2/ are OpenOA's outputs.
+
+src/sun/spa_tables.rs holds the periodic-term tables of:
+  Reda, I. and Andreas, A. (2008). Solar Position Algorithm for Solar Radiation
+  Applications (Revised). NREL/TP-560-34302. National Renewable Energy Laboratory.
+
+Models and their sources:
+  ΔT: Espenak, F. and Meeus, J. (2006). Five Millennium Canon of Solar Eclipses:
+    -1999 to +3000. NASA/TP-2006-214141.
+  Extraterrestrial irradiance: Spencer, J. W. (1971). Fourier series representation of
+    the position of the sun. Search 2(5), 172.
+  Clear sky: Haurwitz, B. (1945). Insolation in relation to cloudiness and cloud density.
+    Journal of Meteorology 2, 154–166. Ineichen, P. and Perez, R. (2002). A new airmass
+    independent formulation for the Linke turbidity coefficient. Solar Energy 73(3),
+    151–157.
+  Airmass: Kasten, F. and Young, A. T. (1989). Revised optical air mass tables and
+    approximation formula. Applied Optics 28(22), 4735–4738.
+  Decomposition: Erbs, D. G., Klein, S. A. and Duffie, J. A. (1982). Estimation of the
+    diffuse radiation fraction for hourly, daily and monthly-average global radiation.
+    Solar Energy 28(4), 293–302. Engerer, N. A. (2015). Minute resolution estimates of
+    the diffuse fraction of global irradiance for southeastern Australia. Solar Energy
+    116, 215–237. Bright, J. M. and Engerer, N. A. (2019). Engerer2: Global
+    re-parameterisation, update, and validation of an irradiance separation model at
+    different temporal resolutions. Journal of Renewable and Sustainable Energy 11(3),
+    033701.
+  Apparent solar time: Ridley, B., Boland, J. and Lauret, P. (2010). Modelling of diffuse
+    solar fraction with multiple predictors. Renewable Energy 35(2), 478–483.
+  Quality control: Long, C. N. and Shi, Y. (2008). An automated quality assessment and
+    control algorithm for surface radiation measurements. The Open Atmospheric Science
+    Journal 2, 23–37.
+  Transposition: Liu, B. Y. H. and Jordan, R. C. (1963); Hay, J. E. and Davies, J. A.
+    (1980); Reindl, D. T., Beckman, W. A. and Duffie, J. A. (1990). Evaluation of hourly
+    tilted surface radiation models. Solar Energy 45(1), 9–17. Perez, R., Ineichen, P.,
+    Seals, R., Michalsky, J. and Stewart, R. (1990). Modeling daylight availability and
+    irradiance components from direct and global irradiance. Solar Energy 44(5),
+    271–289.
+  Incidence-angle modifiers: De Soto, W., Klein, S. A. and Beckman, W. A. (2006).
+    Improvement and validation of a model for photovoltaic array performance. Solar
+    Energy 80(1), 78–88. Martin, N. and Ruiz, J. M. (2001). Calculation of the PV
+    modules angular losses under field conditions by means of an analytical model. Solar
+    Energy Materials and Solar Cells 70, 25–38.
+  Cell temperature: Ross, R. G. (1980); Faiman, D. (2008). Assessing the outdoor
+    operating temperature of photovoltaic modules. Progress in Photovoltaics 16(4),
+    307–315. King, D. L., Boyson, W. E. and Kratochvil, J. A. (2004). Photovoltaic Array
+    Performance Model. SAND2004-3535, Sandia National Laboratories.
+  Clear-sky detection: Reno, M. J. and Hansen, C. W. (2016). Identification of periods of
+    clear sky irradiance in time series of GHI measurements. Renewable Energy 90,
+    520–531. Jordan, D. C. and Hansen, C. (2023). Clear-sky detection for PV degradation
+    analysis using multiple regression. Renewable Energy 209, 393–400.
+  Performance ratio: IEC 61724-1:2021. Photovoltaic system performance — Part 1:
+    Monitoring. Dierauf, T., Growitz, A., Kurtz, S., Cruz, J. L. B., Riley, E. and
+    Hansen, C. (2013). Weather-Corrected Performance Ratio. NREL/TP-5200-57991.
+  Variability index: Stein, J. S., Hansen, C. W. and Reno, M. J. (2012). The variability
+    index: a new and novel metric for quantifying irradiance and PV output variability.
+    World Renewable Energy Forum.
+  PVWatts: Dobos, A. P. (2014). PVWatts Version 5 Manual. NREL/TP-6A20-62641.
+  Low-irradiance correction: Marion, B. (2008). Comparison of predictive models for
+    photovoltaic module performance. 33rd IEEE PVSC.
+  Wind power curve, air density, normalised wind speed: IEC 61400-12-1:2022. Wind energy
+    generation systems — Part 12-1: Power performance measurements of electricity
+    producing wind turbines. Linear interpolation of certified curves: Bundesnetzagentur,
+    BK6-23-241, Anlage "Bilanzieller Ausgleich von Redispatch-Maßnahmen" (BilAReM),
+    Kap. 3.2.2.1.
+  Density-corrected power curve: Svenningsen, L. (2010). Power Curve Air Density
+    Correction and Other Power Curve Options in WindPRO. EMD International.
+  Wind profiles: the logarithmic profile of a neutral surface layer with a displacement
+    height; the power law of Hellman, G. (1914). Über die Bewegung der Luft in den
+    untersten Schichten der Atmosphäre. Meteorologische Zeitschrift 31.
+  Temperature and pressure at hub height: windpowerlib's linear gradient (−6.5 K/km,
+    the ICAO standard atmosphere) and 1/8 hPa per metre.
+
+tests/ems_migration.rs contains a frozen, test-only copy of the solar model of
+ems-forecast (same author, MIT OR Apache-2.0).

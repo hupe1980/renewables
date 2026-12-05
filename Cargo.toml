@@ -1,20 +1,49 @@
 [package]
 name = "renewables"
-version = "0.0.1"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
-description = "What PV and wind plants can produce from the weather, and what they lose when curtailed; starting with PV cell temperature"
+description = "PV and wind power from weather and plant data, checked against pvlib, bsrn, pvanalytics, windpowerlib and OpenOA. no_std, no allocation, no dependencies."
 documentation = "https://docs.rs/renewables"
+homepage = "https://hupe1980.github.io/renewables"
 repository = "https://github.com/hupe1980/renewables"
 readme = "README.md"
 license = "MIT OR Apache-2.0"
-keywords = ["photovoltaic", "solar", "wind", "renewable-energy", "forecasting"]
-categories = ["science", "mathematics", "no-std"]
-include = ["/src", "/README.md", "/CHANGELOG.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+keywords = ["photovoltaic", "solar", "wind-power", "pvlib", "renewable-energy"]
+categories = ["science", "mathematics", "no-std", "embedded"]
+include = ["/src", "/README.md", "/CHANGELOG.md", "/LICENSE-MIT", "/LICENSE-APACHE", "/NOTICE"]
 
-# No dependencies, on purpose.
+[features]
+default = ["std"]
+# Float math from the standard library.
+std = []
+# Float math from `libm`, for no_std targets. If `std` is also on, `std` wins.
+libm = ["dep:libm"]
+# `From` conversions into `UtcTime`.
+jiff = ["dep:jiff"]
+time = ["dep:time"]
+
+# The default build has no dependencies, on purpose.
 [dependencies]
+libm = { version = "0.2.16", optional = true }
+jiff = { version = "1.1", optional = true, default-features = false }
+time = { version = "0.3.47", optional = true, default-features = false }
+
+[dev-dependencies]
+proptest = "1.12"
+jiff = { version = "1.1", default-features = true }
+time = { version = "0.3.47", features = ["macros"] }
 
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+indexing_slicing = "deny"
+panic = "deny"
+float_cmp_const = "warn"
+
+[package.metadata.docs.rs]
+all-features = true

@@ -1,0 +1,44 @@
++++
+title = "renewables"
+template = "index.html"
+
+[[extra.faq]]
+q = "How accurate is renewables compared with pvlib?"
+a = "Every model is checked against its reference on 31,781 committed rows (pvlib 0.16.1, bsrn 0.2.1, pvanalytics 0.2.2, windpowerlib 0.2.2, OpenOA 3.2): the sun position to 5e-11°, the plant chain to 3e-9 W, every quality and clear-sky flag exactly. The fixtures regenerate byte for byte in CI."
+
+[[extra.faq]]
+q = "Does it run on a microcontroller?"
+a = "Yes. With default-features = false and the libm feature it is no_std, allocates nothing and contains no panic path; it builds for thumbv7em-none-eabihf and wasm32."
+
+[[extra.faq]]
+q = "Where does the weather come from?"
+a = "From you. renewables does no I/O: pass GHI, air temperature and wind from any forecast service, satellite product or pyranometer, or DNI and DHI if you have them. The weather guide maps Open-Meteo and DWD ICON fields to the inputs."
+
+[[extra.faq]]
+q = "Does it handle east-west roofs and hourly forecasts?"
+a = "Yes. A pv::System takes several arrays behind one inverter, an optional horizon profile and an export limit. For forecast values that are means over an interval, sun::position_during places the sun in the sunlit part of the interval, so the sunrise and sunset hours are not lost; a clear day's energy stays within 1 % of a one-minute simulation."
+
+[[extra.faq]]
+q = "Which decomposition model does it use?"
+a = "Erbs when all you have is GHI, as pvlib does. With a clear-sky GHI, Engerer2 (Bright and Engerer 2019, one-minute to hourly coefficients) splits better: Weather::from_ghi(..).with_clear_sky(clear, resolution) makes the forecast grade use it; the settlement grade stays with Erbs."
+
+[[extra.faq]]
+q = "Can it check measured irradiance?"
+a = "Yes. quality::check runs the BSRN tests of Long and Shi (2008) on measured GHI, DNI and DHI: physically possible and extremely rare limits for the sun's height, the closure of the three, and the diffuse ratio. Every flag equals the bsrn package's. Use it before a measurement settles a claim or trains a model."
+
+[[extra.faq]]
+q = "Can it calibrate a plant from its measurements?"
+a = "It finds the samples taken under a clear sky, flag for flag as pvlib's detect_clearsky: a year of one-minute data in about 35 ms without allocating. Those samples are where peak power, orientation and soiling show. pv::performance_ratio gives the IEC 61724-1 ratio, performance_ratio_corrected NREL's weather-corrected one."
+
+[[extra.faq]]
+q = "Does it do wind?"
+a = "Yes. wind::PowerCurve reads a certified curve with an explicit cut-in and cut-out and quarter-hour means: the theoretical power of a Redispatch lost-energy claim. For forecasts, speed_at_height takes a weather model's wind to the hub, atmosphere gives the hub's air density, and power_at_density reads the curve at it."
+
+[[extra.faq]]
+q = "How fast is it?"
+a = "About 1.4 microseconds per evaluation of a two-array plant, including the full NREL SPA sun position: a year of quarter hours in about 50 ms on a laptop (about 110 ms with interval-mean sun positions). A wind power curve reading takes about 3 nanoseconds."
+
+[[extra.faq]]
+q = "Is it a replacement for pvlib?"
+a = "For the PV chain it covers, yes, with the same numbers. pvlib has many more models; renewables is the validated core for Rust services, embedded energy managers and WebAssembly, where Python is not an option."
++++

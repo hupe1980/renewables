@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+
+{% block structured_data %}
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "SoftwareSourceCode",
+      "name": {{ config.extra.crate_name | json_encode() | safe }},
+      "description": {{ config.description | json_encode() | safe }},
+      "codeRepository": {{ config.extra.repository | json_encode() | safe }},
+      "programmingLanguage": "Rust",
+      "runtimePlatform": "Rust (std, no_std, wasm32)",
+      "license": ["https://spdx.org/licenses/MIT.html", "https://spdx.org/licenses/Apache-2.0.html"],
+      "url": "{{ config.base_url }}/",
+      "keywords": "PV forecast, photovoltaic yield, solar power, wind power curve, air density, lost energy, Redispatch, pvlib, windpowerlib, solar position, NREL SPA, irradiance, Perez transposition, east-west roof, horizon shading, PVWatts, Rust, no_std, embedded"
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {% for q in section.extra.faq %}{
+          "@type": "Question",
+          "name": {{ q.q | json_encode() | safe }},
+          "acceptedAnswer": { "@type": "Answer", "text": {{ q.a | json_encode() | safe }} }
+        }{% if not loop.last %},{% endif %}
+        {% endfor %}
+      ]
+    }
+  ]
+}
+</script>
+{% endblock %}
+
+
+
+{% block content %}
+<div class="wrap">
+  <section class="hero">
+    <p class="eyebrow">Rust crate · MIT or Apache-2.0 · experimental</p>
+    <h1>Solar and wind power from the weather,<br>verified against pvlib and windpowerlib</h1>
+    <p class="lede">renewables computes what a PV plant or a wind turbine produces from the
+      weather, and checks what a plant measured. Every model equals its reference (pvlib-python,
+      bsrn, pvanalytics, windpowerlib, OpenOA), checked on every <code>cargo test</code>.
+      No I/O, no allocation, no dependencies, <code>no_std</code>.</p>
+    <div class="cta">
+      <a class="btn btn-primary" href="{{ get_url(path='@/docs/getting-started.md') }}">Get started</a>
+      <a class="btn" href="{{ get_url(path='@/docs/how-it-works.md') }}">How it works</a>
+      <a class="btn" href="{{ config.extra.docs_rs }}">API reference</a>
+    </div>
+    <pre class="install"><code>cargo add renewables</code></pre>
+  </section>
+
+  <ul class="stats" aria-label="Key figures">
+    <li><strong>31,781</strong><span>reference rows: pvlib, bsrn, pvanalytics, windpowerlib, OpenOA</span></li>
+    <li><strong>5e-11°</strong><span>sun position vs pvlib</span></li>
+    <li><strong>~1.4 µs</strong><span>per plant evaluation, SPA included</span></li>
+    <li><strong>0</strong><span>dependencies by default</span></li>
+  </ul>
+
+  <section aria-labelledby="chain">
+    <h2 id="chain">The whole chain, one call</h2>
+    <ol class="chain">
+      <li><strong>Sun</strong><span>NREL SPA, instant or interval</span></li>
+      <li><strong>Decompose</strong><span>GHI → DNI + DHI (Erbs, Engerer2)</span></li>
+      <li><strong>Transpose</strong><span>Perez onto each array, horizon, IAM</span></li>
+      <li><strong>Temperature</strong><span>Faiman, wind-cooled</span></li>
+      <li><strong>DC</strong><span>PVWatts, losses</span></li>
+      <li><strong>AC</strong><span>shared inverter, clipping, export limit</span></li>
+    </ol>
+  </section>
+
+  <div class="split">
+    <div>
+      <h2 id="roof">An east–west roof in ten lines</h2>
+      <p>Two planes, one inverter, an hourly forecast mean: the hour's mean AC power, exactly zero at night.</p>
+{{ load_data(path="includes/snippet-roof.md", format="plain") | markdown | safe }}
+    </div>
+    <div>
+      <h2 id="why">And why that number</h2>
+      <p>Every intermediate value, from the sun to the export limit, so a low forecast can be traced to its cause.</p>
+{{ load_data(path="includes/snippet-breakdown.md", format="plain") | markdown | safe }}
+    </div>
+  </div>
+
+  <h2 id="why-renewables">Built to be trusted</h2>
+  <div class="grid">
+    <div class="card"><h3>Same numbers as pvlib</h3><p>A port of pvlib's arithmetic, guards and clamps, pinned to 0.16.1 fixtures that regenerate byte for byte. Differences are listed, never hidden.</p></div>
+    <div class="card"><h3>Honest at the edges</h3><p>Night is exactly 0 W. NaN in gives NaN out, never a plausible number. Physics never panics; constructors name the bad value and the allowed range.</p></div>
+    <div class="card"><h3>Runs anywhere</h3><p><code>no_std</code> with <code>libm</code>, no allocation, no panic path in a Cortex-M build. Servers, gateways, inverters, the browser through WebAssembly.</p></div>
+    <div class="card"><h3>Explainable</h3><p><code>breakdown</code> shows beam, diffuse, ground, cell temperature, losses, clipping and curtailment for every result.</p></div>
+    <div class="card"><h3>Settlement-grade</h3><p><code>Grade::Settlement</code> gives a module-plane irradiance a counterparty can reproduce with pvlib; <code>wind::PowerCurve</code> gives the theoretical power from the certified curve. Both are frozen within a major version.</p></div>
+    <div class="card"><h3>Real roofs, real forecasts</h3><p>East and west on one inverter, a skyline that hides the low sun, and hourly means that keep the sunrise hour. Every Rust energy manager hand-rolls these; here they are tested.</p></div>
+    <div class="card"><h3>Checks your sensors</h3><p><code>quality::check</code> runs the BSRN limits, closure and diffuse-ratio tests on measured GHI, DNI and DHI: an iced dome, a stopped tracker or swapped columns show up before they settle a claim. <code>detect_clear_sky</code> finds the clear minutes to calibrate on; the performance ratio comes plain or weather-corrected.</p></div>
+    <div class="card"><h3>Typed, not guessed</h3><p>Units in every name, azimuth from north, generation positive. Validated types make a wrong plant hard to build.</p></div>
+  </div>
+
+  <h2 id="docs">Documentation</h2>
+  <div class="grid">
+    {% set docs = get_section(path="docs/_index.md") %}
+    {% for p in docs.pages %}
+    <a class="card card-link" href="{{ p.permalink }}"><h3>{{ p.title }}</h3><p>{{ p.description }}</p></a>
+    {% endfor %}
+  </div>
+
+  <h2 id="faq">Questions</h2>
+  <div class="faq">
+    {% for q in section.extra.faq %}
+    <details>
+      <summary>{{ q.q }}</summary>
+      <p>{{ q.a }}</p>
+    </details>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}
