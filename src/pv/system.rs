@@ -26,7 +26,7 @@ use crate::{Error, Surface};
 /// **Settlement** is a fixed composition of pvlib functions that a counterparty can
 /// reproduce with pvlib's `ModelChain(transposition_model='perez', aoi_model='physical')`,
 /// frozen within a major version: use it for the module-plane irradiance `G_i` of a
-/// lost-energy claim. **Forecast** is the most accurate set available and may change in a
+/// lost-energy claim, handed to bilarem as `bilarem::input::kw_per_m2(poa.total() / 1000.0)`. **Forecast** is the most accurate set available and may change in a
 /// minor version when a better model lands. Both equal pvlib's composition to 1e-9
 /// relative. With a clear-sky GHI the forecast grade splits GHI with Engerer2 (Bright and
 /// Engerer 2019), which reads the distance from the clear sky and cloud enhancement; the
@@ -63,6 +63,11 @@ pub struct Array {
 }
 
 impl Array {
+    /// The same array on another surface with another DC rating (for the fit).
+    pub(super) const fn resized(self, surface: Surface, p_dc0_w: f64) -> Self {
+        Self { surface, p_dc0_w, ..self }
+    }
+
     /// An array on `surface` with a DC rating at STC of `p_dc0_w` watts (0 < P ≤ 10 GW).
     ///
     /// Defaults: γ = −0.004/K (typical crystalline silicon: set it from the datasheet),
@@ -385,10 +390,10 @@ pub struct Breakdown<const N: usize = 1> {
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct System<const N: usize = 1> {
-    arrays: [Array; N],
-    inverter: Inverter,
-    export_limit_w: Option<f64>,
-    horizon: Option<Horizon>,
+    pub(super) arrays: [Array; N],
+    pub(super) inverter: Inverter,
+    pub(super) export_limit_w: Option<f64>,
+    pub(super) horizon: Option<Horizon>,
 }
 
 impl<const N: usize> System<N> {
@@ -460,15 +465,7 @@ impl<const N: usize> System<N> {
         if known && (!sun.is_up() || dark) {
             return self.night(sun, weather, grade);
         }
-        // The interval mean while the sun is up (exactly the input when f = 1).
-        let decomposition = weather.decomposition(grade);
-        let components = match (weather.irradiance, decomposition) {
-            (Irradiance::Components(c), _) => Components { ghi: c.ghi / f, dni: c.dni / f, dhi: c.dhi / f },
-            (Irradiance::GhiWithClearSky { ghi, clear, resolution }, Decomposition::Engerer2(_)) => {
-                engerer2(ghi / f, clear / f, sun, resolution)
-            }
-            (Irradiance::Ghi(ghi) | Irradiance::GhiWithClearSky { ghi, .. }, _) => erbs(ghi / f, sun),
-        };
+        let (components, decomposition) = sunlit_components(sun, weather, grade, f);
         let hidden = self.horizon.is_some_and(|h| h.hides(sun));
         let arrays = self.arrays.map(|a| array_chain(&a, components, sun, weather, grade, hidden));
         let dc_w = arrays.iter().fold(0.0, |sum, a| sum + a.dc_after_losses_w);
@@ -532,8 +529,27 @@ impl<const N: usize> System<N> {
     }
 }
 
+/// The components while the sun is up, from an interval mean over a sunlit fraction `f`
+/// (exactly the input when f = 1), and the split that produced them.
+pub(super) fn sunlit_components(
+    sun: SunPosition,
+    weather: Weather,
+    grade: Grade,
+    f: f64,
+) -> (Components, Decomposition) {
+    let decomposition = weather.decomposition(grade);
+    let components = match (weather.irradiance, decomposition) {
+        (Irradiance::Components(c), _) => Components { ghi: c.ghi / f, dni: c.dni / f, dhi: c.dhi / f },
+        (Irradiance::GhiWithClearSky { ghi, clear, resolution }, Decomposition::Engerer2(_)) => {
+            engerer2(ghi / f, clear / f, sun, resolution)
+        }
+        (Irradiance::Ghi(ghi) | Irradiance::GhiWithClearSky { ghi, .. }, _) => erbs(ghi / f, sun),
+    };
+    (components, decomposition)
+}
+
 /// One array from the components to its DC after losses.
-fn array_chain(
+pub(super) fn array_chain(
     a: &Array,
     components: Components,
     sun: SunPosition,

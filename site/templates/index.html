@@ -14,7 +14,7 @@
       "runtimePlatform": "Rust (std, no_std, wasm32)",
       "license": ["https://spdx.org/licenses/MIT.html", "https://spdx.org/licenses/Apache-2.0.html"],
       "url": "{{ config.base_url }}/",
-      "keywords": "PV forecast, photovoltaic yield, solar power, wind power curve, air density, lost energy, Redispatch, pvlib, windpowerlib, solar position, NREL SPA, irradiance, Perez transposition, east-west roof, horizon shading, PVWatts, Rust, no_std, embedded"
+      "keywords": "PV forecast, photovoltaic yield, solar power, wind power curve, air density, pvlib, windpowerlib, solar position, NREL SPA, irradiance, Perez transposition, east-west roof, horizon shading, PVWatts, Rust, no_std, embedded"
     },
     {
       "@type": "FAQPage",
@@ -52,7 +52,7 @@
   </section>
 
   <ul class="stats" aria-label="Key figures">
-    <li><strong>31,781</strong><span>reference rows: pvlib, bsrn, pvanalytics, windpowerlib, OpenOA</span></li>
+    <li><strong>41,617</strong><span>reference rows: pvlib, bsrn, pvanalytics, windpowerlib, OpenOA</span></li>
     <li><strong>5e-11°</strong><span>sun position vs pvlib</span></li>
     <li><strong>~1.4 µs</strong><span>per plant evaluation, SPA included</span></li>
     <li><strong>0</strong><span>dependencies by default</span></li>
@@ -62,7 +62,7 @@
     <h2 id="chain">The whole chain, one call</h2>
     <ol class="chain">
       <li><strong>Sun</strong><span>NREL SPA, instant or interval</span></li>
-      <li><strong>Decompose</strong><span>GHI → DNI + DHI (Erbs, Engerer2)</span></li>
+      <li><strong>Decompose</strong><span>GHI → DNI + DHI (Erbs, Engerer2, YANG4)</span></li>
       <li><strong>Transpose</strong><span>Perez onto each array, horizon, IAM</span></li>
       <li><strong>Temperature</strong><span>Faiman, wind-cooled</span></li>
       <li><strong>DC</strong><span>PVWatts, losses</span></li>
@@ -89,9 +89,9 @@
     <div class="card"><h3>Honest at the edges</h3><p>Night is exactly 0 W. NaN in gives NaN out, never a plausible number. Physics never panics; constructors name the bad value and the allowed range.</p></div>
     <div class="card"><h3>Runs anywhere</h3><p><code>no_std</code> with <code>libm</code>, no allocation, no panic path in a Cortex-M build. Servers, gateways, inverters, the browser through WebAssembly.</p></div>
     <div class="card"><h3>Explainable</h3><p><code>breakdown</code> shows beam, diffuse, ground, cell temperature, losses, clipping and curtailment for every result.</p></div>
-    <div class="card"><h3>Settlement-grade</h3><p><code>Grade::Settlement</code> gives a module-plane irradiance a counterparty can reproduce with pvlib; <code>wind::PowerCurve</code> gives the theoretical power from the certified curve. Both are frozen within a major version.</p></div>
+    <div class="card"><h3>Settlement-grade</h3><p><code>Grade::Settlement</code> gives a module-plane irradiance a counterparty can reproduce with pvlib, frozen within a major version, ready for <a href="https://docs.rs/bilarem">bilarem</a>'s Redispatch settlement.</p></div>
     <div class="card"><h3>Real roofs, real forecasts</h3><p>East and west on one inverter, a skyline that hides the low sun, and hourly means that keep the sunrise hour. Every Rust energy manager hand-rolls these; here they are tested.</p></div>
-    <div class="card"><h3>Checks your sensors</h3><p><code>quality::check</code> runs the BSRN limits, closure and diffuse-ratio tests on measured GHI, DNI and DHI: an iced dome, a stopped tracker or swapped columns show up before they settle a claim. <code>detect_clear_sky</code> finds the clear minutes to calibrate on; the performance ratio comes plain or weather-corrected.</p></div>
+    <div class="card"><h3>Checks your sensors</h3><p><code>quality::check</code> runs the BSRN limits, closure and diffuse-ratio tests on measured GHI, DNI and DHI: an iced dome, a stopped tracker or swapped columns show up before they settle a claim. <code>detect_clear_sky</code> finds the clear minutes, <code>System::fit</code> the roof's real tilt, azimuth and kWp; the performance ratio comes plain or weather-corrected.</p></div>
     <div class="card"><h3>Typed, not guessed</h3><p>Units in every name, azimuth from north, generation positive. Validated types make a wrong plant hard to build.</p></div>
   </div>
 

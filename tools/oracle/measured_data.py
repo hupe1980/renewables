@@ -21,14 +21,22 @@ with gamma_pdc = 0 it is the IEC 61724-1 performance ratio, with the default gam
 is NREL's weather-corrected ratio with the reference temperature taken from the same data.
 The ratio at an explicit reference temperature is pvlib's pvwatts_dc(temp_ref=...) summed
 the same way. variability_index: pvanalytics.metrics.variability_index on the same series.
+
+orientation_fit: hourly clear-sky samples (Ineichen, Linke turbidity 3) on the first day of
+each month for seven plants, their AC power from system.py's pvlib chain (the pv::System
+chain), one plant clipped by its inverter and one with a 2 % ripple. Each row carries the
+true tilt, azimuth and DC power, and pvanalytics.system.infer_orientation_fit_pvwatts's
+tilt and azimuth for the plant (non-linear least squares from 45°, 180°).
 """
 
 import numpy as np
 import pandas as pd
 import pvlib
-from pvanalytics import metrics
+from pvanalytics import metrics, system as pva_system
+from pvlib import inverter, solarposition, spa
 
 import _common
+from system import array_dc
 
 BERLIN = pvlib.location.Location(52.52, 13.40, altitude=34.0)
 
@@ -132,7 +140,57 @@ def performance():
                   rows, 1e-12, 1e-12, library="pvanalytics")
 
 
+FIT_PLANTS = [  # case, lat, lon, alt, tilt, azimuth, pdc0, gamma, pac0, eta, ripple
+    (0, 52.52, 13.40, 34.0, 35.0, 180.0, 10000.0, -0.004, 8000.0, 0.96, 0.0),
+    (1, 52.52, 13.40, 34.0, 20.0, 90.0, 6000.0, -0.0035, 6000.0, 0.97, 0.0),
+    (2, 52.52, 13.40, 34.0, 15.0, 270.0, 4000.0, -0.004, 4000.0, 0.96, 0.0),
+    (3, 48.14, 11.58, 520.0, 45.0, 225.0, 8000.0, -0.0037, 9000.0, 0.965, 0.0),
+    (4, 48.14, 11.58, 520.0, 5.0, 160.0, 5000.0, -0.004, 5000.0, 0.96, 0.0),
+    (5, 48.14, 11.58, 520.0, 90.0, 200.0, 3000.0, -0.003, 3000.0, 0.96, 0.0),
+    (6, 52.52, 13.40, 34.0, 30.0, 150.0, 7000.0, -0.004, 7000.0, 0.96, 0.02),
+]
+
+
+def orientation_fit():
+    rows = []
+    for case, lat, lon, alt, tilt, saz, pdc0, gamma, pac0, eta, ripple_share in FIT_PLANTS:
+        times = pd.DatetimeIndex([pd.Timestamp(f"2026-{m:02d}-01 {h:02d}:00", tz="UTC")
+                                  for m in range(1, 13) for h in range(24)])
+        dt = spa.calculate_deltat(times.year, times.month)
+        sp = solarposition.spa_python(times, lat, lon, altitude=alt, pressure=pvlib.atmosphere.alt2pres(alt),
+                                      temperature=12.0, delta_t=dt)
+        keep = (sp["apparent_zenith"] < 80.0).to_numpy()
+        times, sp = times[keep], sp[keep]
+        site = pvlib.location.Location(lat, lon, altitude=alt)
+        cs = site.get_clearsky(times, model="ineichen", linke_turbidity=3.0, solar_position=sp)
+        ea = pvlib.irradiance.get_extra_radiation(times)
+        n = len(times)
+        t_air = 8.0 + 12.0 * np.sin(2 * np.pi * (times.month.to_numpy() - 4) / 12) + 0.5 * ripple(n, case)
+        wind = 2.5 + 1.5 * ripple(n, case + 7)
+        noise = 1.0 + ripple_share * ripple(n, case + 11)
+        ac = []
+        for i in range(n):
+            zen, az = float(sp["apparent_zenith"].iloc[i]), float(sp["azimuth"].iloc[i])
+            ghi, dni, dhi = (float(cs[c].iloc[i]) for c in ("ghi", "dni", "dhi"))
+            *_, dcl = array_dc(tilt, saz, pdc0, gamma, 0.25, ghi, dni, dhi, float(ea.iloc[i]), zen, az,
+                               float(t_air[i]), float(wind[i]))
+            ac.append(float(inverter.pvwatts(dcl, pac0 / eta, eta)) * noise[i])
+        P = lambda v: pd.Series(np.asarray(v, dtype=float), index=times)
+        fit_tilt, fit_az, _ = pva_system.infer_orientation_fit_pvwatts(
+            P(ac), cs["ghi"], cs["dhi"], cs["dni"], sp["apparent_zenith"], sp["azimuth"],
+            temperature=P(t_air), wind_speed=P(wind), temperature_coefficient=gamma)
+        for i in range(n):
+            rows.append([case, int(times[i].timestamp()), lat, lon, alt, cs["ghi"].iloc[i], cs["dni"].iloc[i],
+                         cs["dhi"].iloc[i], t_air[i], wind[i], ac[i], tilt, saz, pdc0, gamma, pac0, eta,
+                         fit_tilt, fit_az])
+    _common.write("orientation_fit", "measured_data.py",
+                  ["case", "unixtime", "lat", "lon", "altitude_m", "ghi", "dni", "dhi", "t_air", "wind", "ac",
+                   "tilt", "azimuth", "pdc0", "gamma_pdc", "pac0", "eta", "pva_tilt", "pva_azimuth"],
+                  rows, 1e-12, 1e-12, library="pvanalytics")
+
+
 if __name__ == "__main__":
+    orientation_fit()
     clear_sky_detection()
     sapm_cell()
     performance()

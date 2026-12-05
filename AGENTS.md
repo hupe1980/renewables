@@ -8,7 +8,9 @@ Guidance for coding agents (and people) working in this repository.
 against pvlib-python (PV), bsrn (Engerer2, quality control), pvanalytics (performance
 ratio, variability), windpowerlib and OpenOA (wind). A numeric library: no I/O, no
 clock, no allocation, `no_std` with `libm`, no dependencies by default. Lost-energy claims
-(BilAReM) are the `bilarem` crate's, not this one's: renewables supplies `P_theo` and `G_i`.
+(BilAReM), including the certified-curve `P_theo`, are the `bilarem` crate's: renewables
+supplies `G_i` (settlement grade) and the hub-height wind speed; `tests/handover.rs`
+compiles the handover.
 
 ## Commands
 

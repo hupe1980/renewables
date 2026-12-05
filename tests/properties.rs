@@ -252,6 +252,39 @@ proptest! {
         let _ = quality::check(c, s);
     }
 
+    /// YANG4 keeps the same bounds for any hourly input; the hourly diffuse fraction is NaN
+    /// or within [0, 1].
+    #[test]
+    fn yang4_never_makes_light(ghi in any_f64(), clear in any_f64(), s in sun_any(), k in any_f64(),
+                               hour in proptest::collection::vec((any_f64(), any_f64()), 0..70)) {
+        let hourly = irradiance::hourly_diffuse_fraction(hour.iter().copied(), s);
+        prop_assert!(hourly.is_nan() || (0.0..=1.0).contains(&hourly), "{hourly}");
+        for k in [k, hourly] {
+            let c = irradiance::yang4(ghi, clear, s, k);
+            if s.is_up() && ghi >= 0.0 && ghi.is_finite() {
+                prop_assert!(c.ghi.is_nan() || c.ghi == ghi, "{c:?}");
+                prop_assert!(c.dhi.is_nan() || (0.0..=ghi).contains(&c.dhi), "{c:?}");
+                prop_assert!(c.dni.is_nan() || c.dni >= 0.0, "{c:?}");
+            }
+        }
+    }
+
+    /// REST2 never panics and never gives a negative component, whatever the atmosphere.
+    #[test]
+    fn rest2_is_never_negative(s in sun_any(), v in proptest::collection::vec(any_f64(), 7)) {
+        let atmosphere = irradiance::Rest2Atmosphere {
+            pressure_pa: v[0], albedo: v[1], angstrom_alpha: v[2], angstrom_beta: v[3],
+            ozone_atm_cm: v[4], precipitable_water_cm: v[5], no2_atm_cm: v[6],
+        };
+        let c = irradiance::clear_sky_rest2(s, atmosphere);
+        for x in [c.ghi, c.dni, c.dhi] {
+            prop_assert!(x.is_nan() || x >= 0.0, "{c:?}");
+        }
+        if !s.is_up() && !s.apparent_elevation_deg.is_nan() && !s.azimuth_deg.is_nan() {
+            prop_assert_eq!(c, Components::NIGHT);
+        }
+    }
+
     /// Solar time stays within the day for any instant and longitude.
     #[test]
     fn solar_time_is_within_the_day(secs in any::<i64>(), lon in -180.0f64..=180.0) {
@@ -313,5 +346,35 @@ proptest! {
         let _ = pv::weighted_cell_temperature(samples);
         let vi = quality::variability_index(series.iter().copied(), resolution);
         prop_assert!(vi.is_nan() || vi >= 0.0);
+    }
+}
+
+proptest! {
+    // A fit evaluates some 600 orientations; fewer cases keep the suite fast.
+    #![proptest_config(ProptestConfig { cases: 300, failure_persistence: None, ..ProptestConfig::default() })]
+
+    /// The orientation fit refuses or returns a surface within the ranges, on any samples.
+    #[test]
+    fn fit_never_panics(
+        samples in proptest::collection::vec((sun_any(), any_f64(), any_f64(), any_f64(), any_f64()), 0..8),
+        ranges in proptest::collection::vec(any_f64(), 4),
+    ) {
+        let observations: Vec<pv::Observation> = samples
+            .iter()
+            .map(|&(sun, ghi, t, w, ac_w)| pv::Observation { sun, weather: pv::Weather::from_ghi(ghi, t, w), ac_w })
+            .collect();
+        let guess = pv::System::new(
+            [pv::Array::new(Surface::new(30.0, 180.0).unwrap(), 1_000.0).unwrap()],
+            pv::Inverter::pvwatts(8_000.0, 0.96).unwrap(),
+        );
+        let (t0, a0) = (ranges[0].abs() % 90.0, ranges[2].abs() % 360.0);
+        let (t1, a1) = (t0 + ranges[1].abs() % (90.0 - t0 + 1.0), a0 + ranges[3].abs() % 361.0);
+        for (t, a) in [(t0..=t1, a0..=a1), (ranges[0]..=ranges[1], ranges[2]..=ranges[3])] {
+            if let Ok(fit) = guess.fit(&observations, t.clone(), a.clone()) {
+                prop_assert!(fit.samples >= 3);
+                prop_assert!(fit.surface.tilt_deg() >= *t.start() - 1e-9 && fit.surface.tilt_deg() <= *t.end() + 1e-9);
+                prop_assert!(fit.p_dc0_w > 0.0 && fit.p_dc0_w.is_finite(), "{:?}", fit);
+            }
+        }
     }
 }

@@ -42,13 +42,16 @@ between platforms (up to 3e-13).
 | wind at hub height (windpowerlib; log law with roughness and obstacles, power law) | 500 | 1e-12 relative | — |
 | hub temperature and dry-air density (windpowerlib `linear_gradient`, `ideal_gas`) | 48 | 1e-12 relative | — |
 | Engerer2 (bsrn; six resolutions, four sites, four days, overcast to cloud enhancement, negative GHI) | 3,456 | 1e-9 W/m² | 4e-13 W/m² (0 with std) |
+| YANG4 (bsrn; one-minute days at three sites, clouds, cloud enhancement, gaps; the hourly input from the minutes) | 8,640 | 1e-9 W/m² | 6e-13 W/m² |
+| REST2 (bsrn; seven atmospheres, clipped inputs, zenith 0 to 95°) | 392 | 1e-12 relative | 1e-15 relative |
 | apparent solar time (bsrn; a year, ten longitudes from −180° to 180°) | 1,800 | 1e-12 h | — |
 | BSRN quality flags (bsrn; 0.01 W/m² either side of every limit, NaN) | 1,736 | exact | — |
 | clear-sky detection (pvlib; two days at 1, 5, 10, 15, 30 minutes, both sets of limits, clouds, overcast, a gap, the night) | 6,912 | every flag exact; alpha 1e-12 relative | — |
 | SAPM cell temperature (pvlib; four mounting sets) | 384 | 1e-12 relative | — |
 | performance ratio (plain, same-data and typical-year corrected) and variability index (pvanalytics, pvlib `pvwatts_dc`; five series) | 3,479 | 1e-12 relative | — |
+| orientation and kWp fit (pvanalytics `infer_orientation_fit_pvwatts`; seven plants: east, west, steep, flat, clipped, a 2 % ripple) | 804 | 0.1°, 0.1 % and never further from the truth than pvanalytics | exact; pvanalytics up to 1° off |
 
-31,781 rows in all. The same fixtures pass with the `libm` math path. A fixture file the
+41,617 rows in all. The same fixtures pass with the `libm` math path. A fixture file the
 test suite does not list fails the tests.
 
 ## Where renewables differs from the references
@@ -64,12 +67,16 @@ test suite does not list fails the tests.
 | windpowerlib `power_curve` is 0 outside the table | 0 below the cut-in and above the cut-out you state | the datasheet's limits, not the table's ends |
 | bsrn `qc` tests fail a NaN value silently | `quality::Level::Missing` | a missing value is not a bad one |
 | bsrn `engerer2_separation` takes times and a site and computes the sun itself | takes a `SunPosition` | one sun for the whole chain; the fixtures feed bsrn's zenith and E0n through it |
+| bsrn `yang4_separation` resamples to hours itself; an hour with too little data takes the next hour's input | `hourly_diffuse_fraction` per hour, NaN for such an hour | no allocation; a gap is not borrowed from the future |
+| bsrn uses a solar constant of 1361.1 W/m² for E0n | `SunPosition::dni_extra_w_m2` (1366.1, as pvlib) | one E0n for the whole chain; REST2 and Engerer2 come out 0.37 % higher |
+| bsrn `rest2_model` gives 0 for a NaN zenith | NaN | a missing sun is not night |
 | windpowerlib `power_curve_density_correction` is 0 outside the scaled table | 0 outside your cut-in and cut-out; the last power above the last scaled point | a dense-air curve ends early; the turbine does not stop there |
 | windpowerlib `logarithmic_profile` raises for a high obstacle and turns negative below the roughness length | NaN, and 0 | physics never raises; calm is 0 m/s |
 | OpenOA `compute_air_density`: kelvin, humidity defaults to 0.5, raises on negatives | °C, humidity required, NaN for impossible states | the crate's units; no hidden default; physics never raises |
 | pvanalytics `performance_ratio_nrel` takes the reference cell temperature from the same data | `performance_ratio_corrected` takes `t_ref_c` (from a typical year, `weighted_cell_temperature`) | from the same data the correction cancels exactly |
 | pandas skips a NaN in each sum on its own | an interval with a NaN is left out of both sums | IEC 61724-1; numerator and denominator cover the same time |
 | pvlib `detect_clearsky` returns a new array | writes into a `&mut [bool]` you own | no allocation; a year of minutes in about 35 ms |
+| pvanalytics `infer_orientation_fit_pvwatts` fits tilt and azimuth by local least squares from a start, with its own PVWatts chain, and returns no size | `System::fit`: a deterministic coarse-to-fine grid with the plant's own chain; the kWp in closed form | no start to get stuck at; the same data gives the same answer; size comes with orientation |
 
 ## The interval sun
 

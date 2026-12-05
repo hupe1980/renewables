@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.0 (2026-12-05)
+
+### Added
+
+- `pv::System::fit`, `Observation`, `Fit`: a plant's tilt, azimuth and DC size from
+  clear-sky measurements; deterministic; checked against pvanalytics.
+- `irradiance::clear_sky_rest2`, `Rest2Atmosphere`: REST2 clear sky from aerosols, water
+  vapour, ozone and NO₂; checked against bsrn.
+- `irradiance::yang4`, `hourly_diffuse_fraction`: YANG4 separation of one-minute GHI;
+  checked against bsrn.
+- 41,617 reference rows.
+
+### Changed
+
+- `wind::PowerCurve` is documented for forecasts and plausibility; the settlement `P_theo`
+  of a Redispatch claim is `bilarem::wind::CertifiedCurve`. No API change.
+
 ## 0.1.0 (2026-12-05)
 
 A hard cut from 0.0.1, which only reserved the name.

@@ -4,7 +4,7 @@ template = "index.html"
 
 [[extra.faq]]
 q = "How accurate is renewables compared with pvlib?"
-a = "Every model is checked against its reference on 31,781 committed rows (pvlib 0.16.1, bsrn 0.2.1, pvanalytics 0.2.2, windpowerlib 0.2.2, OpenOA 3.2): the sun position to 5e-11°, the plant chain to 3e-9 W, every quality and clear-sky flag exactly. CI regenerates the fixtures on every push: every flag identical, every number within 1e-12."
+a = "Every model is checked against its reference on 41,617 committed rows (pvlib 0.16.1, bsrn 0.2.1, pvanalytics 0.2.2, windpowerlib 0.2.2, OpenOA 3.2): the sun position to 5e-11°, the plant chain to 3e-9 W, every quality and clear-sky flag exactly. CI regenerates the fixtures on every push: every flag identical, every number within 1e-12."
 
 [[extra.faq]]
 q = "Does it run on a microcontroller?"
@@ -20,7 +20,7 @@ a = "Yes. A pv::System takes several arrays behind one inverter, an optional hor
 
 [[extra.faq]]
 q = "Which decomposition model does it use?"
-a = "Erbs when all you have is GHI, as pvlib does. With a clear-sky GHI, Engerer2 (Bright and Engerer 2019, one-minute to hourly coefficients) splits better: Weather::from_ghi(..).with_clear_sky(clear, resolution) makes the forecast grade use it; the settlement grade stays with Erbs."
+a = "Erbs when all you have is GHI, as pvlib does. With a clear-sky GHI, Engerer2 (Bright and Engerer 2019, one-minute to hourly coefficients) splits better: Weather::from_ghi(..).with_clear_sky(clear, resolution) makes the forecast grade use it; the settlement grade stays with Erbs. On one-minute data, yang4 splits better still, and clear_sky_rest2 gives the clear sky from aerosols and water vapour instead of one turbidity number."
 
 [[extra.faq]]
 q = "Can it check measured irradiance?"
@@ -28,11 +28,11 @@ a = "Yes. quality::check runs the BSRN tests of Long and Shi (2008) on measured 
 
 [[extra.faq]]
 q = "Can it calibrate a plant from its measurements?"
-a = "It finds the samples taken under a clear sky, flag for flag as pvlib's detect_clearsky: a year of one-minute data in about 35 ms without allocating. Those samples are where peak power, orientation and soiling show. pv::performance_ratio gives the IEC 61724-1 ratio, performance_ratio_corrected NREL's weather-corrected one."
+a = "It finds the samples taken under a clear sky, flag for flag as pvlib's detect_clearsky: a year of one-minute data in about 35 ms without allocating. System::fit turns them into the roof's real tilt, azimuth and kWp, to 0.1° on pvanalytics' test plants. pv::performance_ratio gives the IEC 61724-1 ratio, performance_ratio_corrected NREL's weather-corrected one."
 
 [[extra.faq]]
 q = "Does it do wind?"
-a = "Yes. wind::PowerCurve reads a certified curve with an explicit cut-in and cut-out and quarter-hour means: the theoretical power of a Redispatch lost-energy claim. For forecasts, speed_at_height takes a weather model's wind to the hub, atmosphere gives the hub's air density, and power_at_density reads the curve at it."
+a = "Yes. wind::PowerCurve reads a published curve with an explicit cut-in and cut-out and quarter-hour means, for forecasts and plausibility checks; the settlement P_theo of a Redispatch claim is bilarem's, fed with renewables' hub-height wind. For forecasts, speed_at_height takes a weather model's wind to the hub, atmosphere gives the hub's air density, and power_at_density reads the curve at it."
 
 [[extra.faq]]
 q = "How fast is it?"

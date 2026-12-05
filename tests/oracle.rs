@@ -49,11 +49,14 @@ const EXPECTED: &[(&str, &str, f64, f64, usize)] = &[
     (WINDPOWERLIB, "height", 1e-12, 1e-12, 500),
     (WINDPOWERLIB, "hub_air", 1e-12, 1e-12, 48),
     (BSRN, "engerer2", 1e-11, 1e-9, 3456),
+    (BSRN, "rest2", 1e-12, 1e-12, 392),
+    (BSRN, "yang4", 1e-11, 1e-9, 8640),
     (BSRN, "apparent_solar_time", 1e-12, 1e-12, 1800),
     (BSRN, "quality", 0.0, 0.0, 1736),
     (PVLIB, "clear_sky_detection", 1e-12, 1e-12, 6912),
     (PVLIB, "sapm_cell", 1e-12, 1e-12, 384),
     (PVANALYTICS, "performance", 1e-12, 1e-12, 3479),
+    (PVANALYTICS, "orientation_fit", 1e-12, 1e-12, 804),
 ];
 
 struct Fixture {
@@ -643,6 +646,93 @@ fn engerer2() {
     eprintln!("engerer2: worst {worst:e} W/m²");
 }
 
+/// YANG4 against bsrn on one-minute days: the hourly Engerer2 input from each hour's minutes
+/// (right-closed, the sun at mid-hour), then each daytime minute.
+#[test]
+fn yang4() {
+    let f = Fixture::load("yang4");
+    let sun_at = |zenith: f64, e0n: f64, unix_s: i64, lon: f64| {
+        let elevation = 90.0 - zenith;
+        SunPosition {
+            apparent_elevation_deg: elevation,
+            elevation_deg: elevation,
+            azimuth_deg: 180.0,
+            dni_extra_w_m2: e0n,
+            sunlit_fraction: 1.0,
+            solar_time_h: sun::solar_time_h(UtcTime::from_unix(unix_s), lon),
+        }
+    };
+    let mut worst = 0.0f64;
+    let mut compared = 0;
+    let rows: Vec<(usize, &Vec<f64>)> = f.rows.iter().enumerate().collect();
+    for hour in rows.chunk_by(|(_, a), (_, b)| {
+        (f.col(a, "hour_end"), f.col(a, "lon")) == (f.col(b, "hour_end"), f.col(b, "lon"))
+    }) {
+        let (_, first) = hour[0];
+        #[allow(clippy::cast_possible_truncation)]
+        let mid = sun_at(
+            f.col(first, "mid_zenith"),
+            f.col(first, "mid_bni_extra"),
+            f.col(first, "mid_unix") as i64,
+            f.col(first, "lon"),
+        );
+        let hourly_k = irradiance::hourly_diffuse_fraction(
+            hour.iter().map(|(_, r)| (f.col(r, "ghi"), f.col(r, "ghi_clear"))),
+            mid,
+        );
+        for &(i, r) in hour {
+            if f.col(r, "zenith") >= 90.0 {
+                continue; // night: bsrn gives DHI = GHI, renewables 0
+            }
+            #[allow(clippy::cast_possible_truncation)]
+            let s =
+                sun_at(f.col(r, "zenith"), f.col(r, "bni_extra"), f.col(r, "unix") as i64, f.col(r, "lon"));
+            let c = irradiance::yang4(f.col(r, "ghi"), f.col(r, "ghi_clear"), s, hourly_k);
+            worst = worst.max(f.check(i, r, "dhi", c.dhi)).max(f.check(i, r, "bni", c.dni));
+            compared += 1;
+        }
+    }
+    eprintln!("yang4: {compared} daytime minutes, worst {worst:e} W/m²");
+    assert_eq!(compared, 4_685);
+}
+
+/// REST2 against bsrn: clean to hazy and humid atmospheres, clipped inputs, the horizon.
+#[test]
+fn rest2() {
+    let f = Fixture::load("rest2");
+    let mut worst = 0.0f64;
+    for (i, r) in f.rows.iter().enumerate() {
+        let elevation = 90.0 - f.col(r, "zenith");
+        let sun = SunPosition {
+            apparent_elevation_deg: elevation,
+            elevation_deg: elevation,
+            azimuth_deg: 180.0,
+            dni_extra_w_m2: f.col(r, "bni_extra"),
+            sunlit_fraction: 1.0,
+            solar_time_h: 12.0,
+        };
+        let atmosphere = irradiance::Rest2Atmosphere {
+            pressure_pa: f.col(r, "pressure_hpa") * 100.0,
+            albedo: f.col(r, "albedo"),
+            angstrom_alpha: f.col(r, "alpha"),
+            angstrom_beta: f.col(r, "beta"),
+            ozone_atm_cm: f.col(r, "ozone"),
+            precipitable_water_cm: f.col(r, "water"),
+            no2_atm_cm: f.col(r, "no2"),
+        };
+        let c = irradiance::clear_sky_rest2(sun, atmosphere);
+        if elevation.is_nan() {
+            // bsrn treats an unknown zenith as night; NaN in gives NaN out here.
+            assert!(c.ghi.is_nan() && c.dni.is_nan() && c.dhi.is_nan(), "row {i}");
+            continue;
+        }
+        for (col, got) in [("ghi", c.ghi), ("bni", c.dni), ("dhi", c.dhi)] {
+            worst = worst.max(f.check(i, r, col, got) / f.col(r, col).abs().max(1.0));
+        }
+    }
+    eprintln!("rest2: worst relative {worst:e}");
+}
+
 /// Every flag agrees with bsrn's, on a grid 0.01 W/m² either side of each limit.
 #[test]
 fn quality_flags() {
@@ -813,5 +903,45 @@ fn performance_ratio_and_variability() {
         f.check(0, first, "pr_typical", pv::performance_ratio_corrected(m(), 8000.0, -0.00433, 31.5));
         let pairs = rows.iter().map(|r| (f.col(r, "poa"), f.col(r, "clear")));
         f.check(0, first, "vi", quality::variability_index(pairs, irradiance::Resolution::OneMinute));
+    }
+}
+
+/// The fit recovers seven synthetic plants (pvlib's chain, clear-sky hours over a year)
+/// at least as well as pvanalytics' non-linear least squares.
+#[test]
+fn orientation_fit() {
+    let f = Fixture::load("orientation_fit");
+    let plants = groups(&f, "case");
+    assert_eq!(plants.len(), 7);
+    for rows in plants {
+        let r0 = rows[0];
+        let c = |name| f.col(r0, name);
+        let site = Site::new(c("lat"), c("lon"), c("altitude_m")).unwrap();
+        let observations: Vec<pv::Observation> = rows
+            .iter()
+            .map(|r| pv::Observation {
+                sun: sun::position(site, UtcTime::from_unix(f.col(r, "unixtime") as i64)),
+                weather: pv::Weather::from_components(
+                    Components { ghi: f.col(r, "ghi"), dni: f.col(r, "dni"), dhi: f.col(r, "dhi") },
+                    f.col(r, "t_air"),
+                    f.col(r, "wind"),
+                ),
+                ac_w: f.col(r, "ac"),
+            })
+            .collect();
+        let guess = pv::Array::new(Surface::new(30.0, 180.0).unwrap(), 1_000.0)
+            .unwrap()
+            .with_gamma_pdc(c("gamma_pdc"))
+            .unwrap();
+        let inverter = pv::Inverter::pvwatts(c("pac0"), c("eta")).unwrap();
+        let fit = pv::System::new([guess], inverter).fit(&observations, 0.0..=90.0, 0.0..=360.0).unwrap();
+        let (tilt, azimuth) = (fit.surface.tilt_deg(), fit.surface.azimuth_deg());
+        let ours = ((tilt - c("tilt")).abs(), (azimuth - c("azimuth")).abs());
+        let theirs = ((c("pva_tilt") - c("tilt")).abs(), (c("pva_azimuth") - c("azimuth")).abs());
+        let case = c("case");
+        assert!(ours.0 <= 0.1 && ours.1 <= 0.1, "case {case}: {tilt}/{azimuth}");
+        assert!((fit.p_dc0_w / c("pdc0") - 1.0).abs() < 1e-3, "case {case}: {} W", fit.p_dc0_w);
+        assert!(ours.0 <= theirs.0 && ours.1 <= theirs.1, "case {case}: pvanalytics is closer");
+        assert!(fit.samples >= 100, "case {case}: {} samples", fit.samples);
     }
 }

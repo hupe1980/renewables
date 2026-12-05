@@ -1,12 +1,14 @@
 //! Photovoltaics: cell temperature, PVWatts DC power, losses and inverter, the [`System`]
 //! chain that runs them for one plant, and the performance ratio of a measured plant.
 
+mod fit;
 mod horizon;
 pub mod iam;
 mod performance;
 mod system;
 pub mod temperature;
 
+pub use fit::{Fit, Observation};
 pub use horizon::Horizon;
 pub use performance::{
     Measurement, performance_ratio, performance_ratio_corrected, weighted_cell_temperature,

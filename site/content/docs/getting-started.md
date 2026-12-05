@@ -12,7 +12,7 @@ The default build has no dependencies. For a microcontroller, take float math fr
 `libm` instead of the standard library:
 
 ```toml
-renewables = { version = "0.1", default-features = false, features = ["libm"] }
+renewables = { version = "0.2", default-features = false, features = ["libm"] }
 ```
 
 ## A roof
@@ -39,6 +39,11 @@ let p = plant.ac_power(sun::position(site, t), pv::Weather::from_ghi(850.0, 24.0
 `Grade` is required. `Settlement` (Erbs, Perez, the physical IAM) is frozen within a major
 version, so a counterparty can reproduce it with pvlib; `Forecast` is the most accurate
 set for the input and may improve in a minor version.
+
+For a Redispatch lost-energy claim, hand the settlement grade's module-plane irradiance
+to [bilarem](https://docs.rs/bilarem) in kW/m²:
+`bilarem::input::kw_per_m2(roof.poa.total() / 1000.0)?` (to 0.1 W/m², half away from
+zero).
 
 ## East and west, a horizon
 

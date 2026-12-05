@@ -1,12 +1,13 @@
 +++
 title = "Measured data"
-description = "Find the clear-sky periods in measured irradiance, compute the IEC 61724-1 and weather-corrected performance ratio, and score how variable the sky was."
+description = "Find the clear-sky periods in measured irradiance, fit a plant's orientation and size to its meter, compute the IEC 61724-1 and weather-corrected performance ratio, and score how variable the sky was."
 weight = 37
 +++
 
-A plant with a pyranometer and a meter has a record: irradiance, power, temperature. Three
-questions come up again and again. Which samples were under a clear sky? How well did the
-plant perform? How much did clouds make the light jump?
+A plant with a pyranometer and a meter has a record: irradiance, power, temperature. Four
+questions come up again and again. Which samples were under a clear sky? Which way does the
+roof really face, and how big is the plant? How well did it perform? How much did clouds
+make the light jump?
 
 ## Clear-sky periods
 
@@ -61,6 +62,56 @@ Details:
 - A clear flag is a statistical judgement, not proof. Use the clear samples to calibrate
   peak power, orientation or soiling, or to judge a clear-sky model; `alpha` far from 1
   says the clear-sky model's turbidity does not fit the site.
+
+## Orientation and size
+
+The tilt, azimuth and kWp in a plant's records are often wrong: a guessed roof pitch, "south"
+for south-west, the module count before a string was added. `System::fit` finds the
+orientation and DC size that explain the meter's clear-sky hours, and keeps the rest of
+the plant (inverter, losses, temperature model, horizon, export limit):
+
+```rust,hide_lines=1 2 3 4 5 6 7 8 9 10 18 19 20 21
+# use renewables::pv::{self, Grade, Observation};
+# use renewables::{Site, Surface, UtcTime, irradiance, sun};
+# let site = Site::new(52.52, 13.40, 34.0)?;
+# let inverter = pv::Inverter::pvwatts(8_000.0, 0.96)?;
+# let truth = pv::System::new([pv::Array::new(Surface::new(32.0, 205.0)?, 9_000.0)?], inverter);
+# let suns = (0..365 * 24).map(|h| sun::position(site, UtcTime::from_unix(1_767_225_600 + 3_600 * h)));
+# let observations: Vec<Observation> = suns.filter(|s| s.is_up()).map(|sun| {
+#     let weather = pv::Weather::from_components(irradiance::clear_sky_ineichen(sun, site, 3.0), 15.0, 2.0);
+#     Observation { sun, weather, ac_w: truth.ac_power(sun, weather, Grade::Forecast) }
+# }).collect();
+// What the installer wrote down: 30°, due south, 10 kWp.
+let guess = pv::System::new([pv::Array::new(Surface::new(30.0, 180.0)?, 10_000.0)?], inverter);
+let fit = guess.fit(&observations, 0.0..=90.0, 90.0..=270.0)?;
+println!(
+    "{:.1}° tilt, {:.1}° azimuth, {:.0} W; RMSE {:.0} W over {} hours",
+    fit.surface.tilt_deg(), fit.surface.azimuth_deg(), fit.p_dc0_w, fit.rmse_w, fit.samples
+);
+# assert!((fit.surface.tilt_deg() - 32.0).abs() < 0.2);
+# assert!((fit.surface.azimuth_deg() - 205.0).abs() < 0.2);
+# assert!((fit.p_dc0_w - 9_000.0).abs() < 10.0);
+# Ok::<(), renewables::Error>(())
+```
+
+Each `Observation` is one interval: the sun (instant or `sun::position_during`), the
+weather and the AC power. Feed it clear periods only: the samples `detect_clear_sky`
+flags, with the clear-sky model's components scaled by `alpha` as the weather. Clouds
+make the orientation unidentifiable; a few clear days spread over the seasons pin it down.
+
+How it works:
+
+- For each orientation the size follows in closed form: the PVWatts inverter is inverted
+  to the DC each meter reading implies, and DC is proportional to kWp.
+- A coarse-to-fine grid (10°, 2°, 0.5°, 0.1° in tilt; 20°, 4°, 1°, 0.1° in azimuth) keeps
+  the orientation with the least squared error. No random start, no tolerance: the same
+  data gives the same answer, and a year of hours takes about 0.2 s.
+- Left out: sun below 10°, no power, and power within 2 % of the inverter's AC rating or
+  the export limit (clipped or curtailed), and anything NaN. `Fit::samples` counts the rest.
+- `p_dc0_w` is the effective size: soiling and degradation the array's losses do not
+  cover end up in it.
+- `azimuth_deg` may cross north (`300.0..=420.0`). One array is fitted; an east–west roof
+  comes out as one plane in between.
 
 ## Performance ratio
 
@@ -128,10 +179,13 @@ assert!(vi > 2.0);
 
 ## Verification
 
-Against pvlib 0.16.1 and pvanalytics 0.2.2 on 10,775 rows:
+Against pvlib 0.16.1 and pvanalytics 0.2.2 on 11,579 rows:
 
 - every clear-sky flag, at 1 to 30 minutes with both sets of limits, including cloud
   passages, an overcast afternoon, a gap and the night, and the scale `alpha` to 1e-12;
+- the orientation and size of seven plants (east, west, south, steep, flat, clipped and with
+  a 2 % ripple) recovered to 0.1° and 0.1 %, where pvanalytics'
+  `infer_orientation_fit_pvwatts` is off by up to 1°;
 - the SAPM cell temperature for the four mounting sets;
 - the plain, same-data and typical-year performance ratios, and the variability index, on
   five series.

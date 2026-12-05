@@ -1,12 +1,12 @@
-//! Irradiance: extraterrestrial, clear sky, decomposition of GHI, and transposition onto a
-//! plane.
+//! Irradiance: extraterrestrial, clear sky (Haurwitz, Ineichen, REST2), decomposition of GHI
+//! (Erbs, Engerer2, YANG4), and transposition onto a plane.
 //!
 //! Every function here follows the night policy: when the sun's apparent elevation is at or
 //! below 0°, every output is exactly 0 whatever the weather says. NaN in an input the
 //! output depends on gives NaN.
 
 use crate::atmosphere::{airmass_absolute, airmass_relative, pressure_at_altitude};
-use crate::math::{clip, cosd, exp, maximum, minimum, powi, rad, sind, sqrt};
+use crate::math::{clip, cos, cosd, exp, ln, maximum, minimum, powf, powi, rad, sind, sqrt};
 use crate::sun::{SunPosition, cos_incidence};
 use crate::{Site, Surface, UtcTime};
 
@@ -258,25 +258,141 @@ pub fn engerer2(ghi_w_m2: f64, ghi_clear_w_m2: f64, sun: SunPosition, resolution
         None => {}
     }
     let [c, b0, b1, b2, b3, b4, b5] = resolution.engerer2();
-    let ghi = ghi_w_m2;
+    let k = logistic_k(ghi_w_m2, ghi_clear_w_m2, sun, c, [b0, b1, b2, b3, b4, b5], true, 0.0);
+    split_by_k(ghi_w_m2, k, sun)
+}
+
+/// The diffuse fraction of the Engerer2 family: `C + (1 − C) / (1 + exp(β₀ + β₁ Kt + β₂ AST
+/// + β₃ Z + β₄ ΔKtc + extra)) + β₅ K_de`, clipped to [0, 1] (NaN stays NaN). Engerer2 clips
+/// `Kt` to [0, 1]; bsrn's YANG4 does not.
+fn logistic_k(
+    ghi: f64,
+    ghi_clear: f64,
+    sun: SunPosition,
+    c: f64,
+    b: [f64; 6],
+    clip_kt: bool,
+    extra: f64,
+) -> f64 {
+    let [b0, b1, b2, b3, b4, b5] = b;
     let z = sun.zenith_deg();
     let cos_z = cosd(z);
     let mu0 = maximum(cos_z, 0.0);
     let e0n = sun.dni_extra_w_m2;
-    let kt = clip(ghi / (e0n * maximum(cos_z, 0.065)), 0.0, 1.0);
     let ghi_extra = e0n * maximum(mu0, 0.065);
-    let ktc = if ghi_extra > 0.0 { ghi_clear_w_m2 / ghi_extra } else { f64::NAN };
+    let kt = if clip_kt { clip(ghi / (e0n * maximum(cos_z, 0.065)), 0.0, 1.0) } else { ghi / ghi_extra };
+    let ktc = if ghi_extra > 0.0 { ghi_clear / ghi_extra } else { f64::NAN };
     let dktc = ktc - kt;
-    let k_de = if ghi - ghi_clear_w_m2 > 0.015 && ghi > 0.0 { (ghi - ghi_clear_w_m2) / ghi } else { 0.0 };
-    let k =
-        c + (1.0 - c) / (1.0 + exp(b0 + b1 * kt + b2 * sun.solar_time_h + b3 * z + b4 * dktc)) + b5 * k_de;
-    let dhi = ghi * clip(k, 0.0, 1.0);
+    let k_de = if ghi - ghi_clear > 0.015 && ghi > 0.0 { (ghi - ghi_clear) / ghi } else { 0.0 };
+    let k = c
+        + (1.0 - c) / (1.0 + exp(b0 + b1 * kt + b2 * sun.solar_time_h + b3 * z + b4 * dktc + extra))
+        + b5 * k_de;
+    clip(k, 0.0, 1.0)
+}
+
+/// GHI split by a diffuse fraction, bsrn's `_k_to_dhi_bni`: DNI 0 and DHI = GHI beyond 87°
+/// or for a negative GHI or DNI.
+fn split_by_k(ghi: f64, k: f64, sun: SunPosition) -> Components {
+    let z = sun.zenith_deg();
+    let mu0 = maximum(cosd(z), 0.0);
+    let dhi = ghi * k;
     let dni = (ghi - dhi) / mu0;
     if z > 87.0 || ghi < 0.0 || dni < 0.0 || mu0 <= 0.0 {
         Components { ghi, dni: 0.0, dhi: ghi }
     } else {
         Components { ghi, dni, dhi }
     }
+}
+
+/// Engerer2's diffuse fraction of one hour, the input [`yang4`] reads: the hour's mean GHI
+/// and clear-sky GHI from its sub-hourly `(ghi, ghi_clear)` samples, with the sun at the
+/// middle of the hour and the hourly coefficients, as bsrn's `yang4_separation` resamples.
+///
+/// NaN values are skipped in each mean; with half the GHI samples or more missing, or the
+/// sun below the horizon at mid-hour, the result is NaN. Give the samples of the hour that
+/// ends at a full hour, (h − 1, h], and the sun at h − 30 min.
+#[must_use]
+pub fn hourly_diffuse_fraction(
+    samples: impl IntoIterator<Item = (f64, f64)>,
+    sun_mid_hour: SunPosition,
+) -> f64 {
+    let (mut n, mut n_ghi, mut sum_ghi, mut n_clear, mut sum_clear) = (0u32, 0u32, 0.0, 0u32, 0.0);
+    for (ghi, clear) in samples {
+        n += 1;
+        if !ghi.is_nan() {
+            n_ghi += 1;
+            sum_ghi += ghi;
+        }
+        if !clear.is_nan() {
+            n_clear += 1;
+            sum_clear += clear;
+        }
+    }
+    if f64::from(n_ghi) <= f64::from(n) / 2.0 || night(sun_mid_hour).is_some() {
+        return f64::NAN;
+    }
+    let ghi = sum_ghi / f64::from(n_ghi);
+    let clear = if n_clear == 0 { f64::NAN } else { sum_clear / f64::from(n_clear) };
+    let [c, b0, b1, b2, b3, b4, b5] = Resolution::Hourly.engerer2();
+    logistic_k(ghi, clear, sun_mid_hour, c, [b0, b1, b2, b3, b4, b5], true, 0.0)
+}
+
+/// Splits one-minute GHI into DNI and DHI by YANG4 (Yang 2021, the YANG2 coefficients from
+/// SURFRAD), as bsrn's `yang4_separation`: Engerer2's predictors plus the hour's Engerer2
+/// diffuse fraction, a temporal-resolution cascade that captures how clouds move within the
+/// hour.
+///
+/// The best one-minute separation model in Yang's (2022) comparison at 126 stations.
+/// `hourly_k` comes from [`hourly_diffuse_fraction`] over the minutes of the hour this one
+/// falls in. Without sub-hourly data use [`engerer2`].
+///
+/// Uses the geometric zenith, [`SunPosition::dni_extra_w_m2`] and
+/// [`SunPosition::solar_time_h`]. DNI is 0 and DHI equals GHI beyond 87° or for a negative
+/// GHI or DNI. Night policy applies; NaN in gives NaN out (a NaN `hourly_k` too, unless the
+/// sun is beyond 87°).
+///
+/// ```
+/// use renewables::irradiance;
+/// use renewables::{Site, UtcTime, sun};
+///
+/// let site = Site::new(52.52, 13.40, 34.0)?;
+/// let at = |m: i64| UtcTime::from_unix(1_782_036_000 + 60 * m); // 21 June 2026, 10:00 UTC
+/// let minutes: Vec<_> = (1..=60)
+///     .map(|m| {
+///         let s = sun::position(site, at(m));
+///         let clear = irradiance::clear_sky_ineichen(s, site, 3.0).ghi;
+///         let ghi = if m % 20 < 8 { 0.35 * clear } else { clear }; // a cloud every 20 minutes
+///         (s, ghi, clear)
+///     })
+///     .collect();
+/// let mid_hour = sun::position(site, at(30));
+/// let broken = irradiance::hourly_diffuse_fraction(minutes.iter().map(|&(_, g, c)| (g, c)), mid_hour);
+/// let blue = irradiance::hourly_diffuse_fraction(minutes.iter().map(|&(_, _, c)| (c, c)), mid_hour);
+///
+/// // Minute 51 is clear; in a broken hour, cloud edges add diffuse light.
+/// let (s, ghi, clear) = minutes[50];
+/// let in_broken_hour = irradiance::yang4(ghi, clear, s, broken);
+/// let in_blue_hour = irradiance::yang4(ghi, clear, s, blue);
+/// assert!(in_broken_hour.dhi > 1.5 * in_blue_hour.dhi);
+/// # Ok::<(), renewables::Error>(())
+/// ```
+#[must_use]
+pub fn yang4(ghi_w_m2: f64, ghi_clear_w_m2: f64, sun: SunPosition, hourly_k: f64) -> Components {
+    match night(sun) {
+        Some(v) if v.is_nan() => return Components::NAN,
+        Some(_) => return Components::NIGHT,
+        None => {}
+    }
+    let k = logistic_k(
+        ghi_w_m2,
+        ghi_clear_w_m2,
+        sun,
+        0.0361,
+        [-0.5744, 4.3184, -0.0011, 0.0004, -4.7952, 1.4414],
+        false,
+        -2.8396 * hourly_k,
+    );
+    split_by_k(ghi_w_m2, k, sun)
 }
 
 /// Beam irradiance on a plane: `max(DNI · cos θ, 0)` (pvlib's `beam_component`).
@@ -429,6 +545,192 @@ pub fn perez(c: Components, sun: SunPosition, surface: Surface, albedo: f64) -> 
         let none = total == 0.0;
         if none { (0.0, 0.0) } else { (c.dhi * term1 + c.dhi * term3, c.dhi * term2) }
     })
+}
+
+/// The cloudless atmosphere REST2 reads ([`clear_sky_rest2`]): aerosols, water vapour,
+/// ozone and the ground, from a reanalysis (MERRA-2, CAMS) or a forecast.
+///
+/// Values outside REST2's ranges are clipped to them, as bsrn does: pressure 300 to
+/// 1100 hPa, ozone 0 to 0.6 atm-cm, water 0 to 10 cm, Ångström α 0 to 2.5 and β 0 to 1.1,
+/// albedo 0 to 1, NO₂ 0 to 0.03 atm-cm.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rest2Atmosphere {
+    /// Surface pressure, Pa.
+    pub pressure_pa: f64,
+    /// Ground albedo (MERRA-2 `ALBEDO`).
+    pub albedo: f64,
+    /// Ångström exponent α (MERRA-2 `ALPHA`; about 1.3 for continental aerosol).
+    pub angstrom_alpha: f64,
+    /// Ångström turbidity β, the aerosol optical depth at 1 µm (MERRA-2 `BETA`). From the
+    /// optical depth at 550 nm: `β = τ₅₅₀ · 0.55^α`.
+    pub angstrom_beta: f64,
+    /// Total column ozone, atm-cm (MERRA-2 `TO3`; 300 Dobson units are 0.3).
+    pub ozone_atm_cm: f64,
+    /// Precipitable water, cm (MERRA-2 `TQV`; kg/m² divided by 10).
+    pub precipitable_water_cm: f64,
+    /// Total column NO₂, atm-cm; 0.0002 is bsrn's default.
+    pub no2_atm_cm: f64,
+}
+
+/// REST2's air mass `1 / (μ₀ + a · Z^b / (c − Z)^d)` for a geometric zenith `Z` in degrees.
+fn rest2_airmass(mu0: f64, z: f64, [a, b, c, d]: [f64; 4]) -> f64 {
+    (1.0 / (mu0 + a * powf(z, b) / powf(c - z, d))).abs()
+}
+
+/// Clear-sky GHI, DNI and DHI by Gueymard's REST2 (2008), as bsrn's `rest2_model`: two
+/// spectral bands, Rayleigh, mixed gases, ozone, NO₂, water vapour and aerosol
+/// transmittances, and multiple reflection between ground and sky.
+///
+/// Among the most accurate of 75 and 95 clear-sky models in worldwide benchmarks (Sun et al.
+/// 2019, 2021), if its inputs are good: aerosol optical depth matters most. Without them use
+/// [`clear_sky_ineichen`].
+///
+/// Uses the geometric zenith and the sun's [`SunPosition::dni_extra_w_m2`]. 0 while the
+/// geometric zenith is 90° or more (the night policy covers the apparent sun). A negative
+/// component, possible in implausible atmospheres, is NaN, as in bsrn.
+///
+/// ```
+/// use renewables::irradiance::{self, Rest2Atmosphere};
+/// use renewables::{Site, UtcTime, sun};
+///
+/// let site = Site::new(52.52, 13.40, 34.0)?;
+/// let s = sun::position(site, UtcTime::from_ymd_hms(2026, 6, 21, 11, 0, 0)?);
+/// let alpha = 1.3;
+/// let summer = Rest2Atmosphere {
+///     pressure_pa: 101_000.0,
+///     albedo: 0.2,
+///     angstrom_alpha: alpha,
+///     angstrom_beta: 0.12 * 0.55_f64.powf(alpha), // AOD 0.12 at 550 nm
+///     ozone_atm_cm: 0.33,
+///     precipitable_water_cm: 2.1,
+///     no2_atm_cm: 0.0002,
+/// };
+/// let c = irradiance::clear_sky_rest2(s, summer);
+/// assert!(c.ghi > 850.0 && c.dni > 800.0 && c.dhi < 150.0);
+/// # Ok::<(), renewables::Error>(())
+/// ```
+#[must_use]
+#[allow(clippy::many_single_char_names, clippy::too_many_lines)]
+pub fn clear_sky_rest2(sun: SunPosition, atmosphere: Rest2Atmosphere) -> Components {
+    match night(sun) {
+        Some(v) if v.is_nan() => return Components::NAN,
+        Some(_) => return Components::NIGHT,
+        None => {}
+    }
+    let zenith = sun.zenith_deg();
+    if zenith.is_nan() {
+        return Components::NAN;
+    }
+    if zenith >= 90.0 {
+        return Components::NIGHT;
+    }
+    let a = atmosphere;
+    let ps = clip(a.pressure_pa / 100.0, 300.0, 1100.0);
+    let uo = clip(a.ozone_atm_cm, 0.0, 0.6);
+    let wv = clip(a.precipitable_water_cm, 0.0, 10.0);
+    let alpha = clip(a.angstrom_alpha, 0.0, 2.5);
+    let beta = clip(a.angstrom_beta, 0.0, 1.1);
+    let rg = clip(a.albedo, 0.0, 1.0);
+    let un = clip(a.no2_atm_cm, 0.0, 0.03);
+
+    let z = clip(zenith, 0.0, 89.999);
+    let mu0 = cos(rad(z));
+    let ama = rest2_airmass(mu0, z, [0.16851, 0.18198, 95.318, 1.9542]);
+    let amw = rest2_airmass(mu0, z, [0.10648, 0.11423, 93.781, 1.9203]);
+    let amo = rest2_airmass(mu0, z, [1.0651, 0.6379, 101.8, 2.2694]);
+    let am_r = rest2_airmass(mu0, z, [0.48353, 0.095846, 96.741, 1.754]);
+    let am_re =
+        ((ps / 1013.25) * (1.0 / (mu0 + 0.48353 * powf(z, 0.095846) / powf(96.741 - z, 1.754)))).abs();
+
+    // Band 1 (0.29 to 0.70 µm).
+    let tr1 =
+        (1.0 + 1.8169 * am_re - 0.033454 * am_re * am_re) / (1.0 + 2.063 * am_re + 0.31978 * am_re * am_re);
+    let tg1 = (1.0 + 0.95885 * am_re + 0.012871 * am_re * am_re)
+        / (1.0 + 0.96321 * am_re + 0.015455 * am_re * am_re);
+    let f1 = uo * (10.979 - 8.5421 * uo) / (1.0 + 2.0115 * uo + 40.189 * uo * uo);
+    let f2 = uo * (-0.027589 - 0.005138 * uo) / (1.0 - 2.4857 * uo + 13.942 * uo * uo);
+    let f3 = uo * (10.995 - 5.5001 * uo) / (1.0 + 1.6784 * uo + 42.406 * uo * uo);
+    let to1 = (1.0 + f1 * amo + f2 * amo * amo) / (1.0 + f3 * amo);
+    let g1 = (0.17499 + 41.654 * un - 2146.4 * un * un) / (1.0 + 22295. * un * un);
+    let g2 = un * (-1.2134 + 59.324 * un) / (1.0 + 8847.8 * un * un);
+    let g3 = (0.17499 + 61.658 * un + 9196.4 * un * un) / (1.0 + 74109. * un * un);
+    let tn1 = minimum((1.0 + g1 * amw + g2 * amw * amw) / (1.0 + g3 * amw), 1.0);
+    let tn1166 = minimum((1.0 + g1 * 1.66 + g2 * 1.66 * 1.66) / (1.0 + g3 * 1.66), 1.0);
+    let h1 = wv * (0.065445 + 0.00029901 * wv) / (1.0 + 1.2728 * wv);
+    let h2 = wv * (0.065687 + 0.0013218 * wv) / (1.0 + 1.2008 * wv);
+    let tw1 = (1.0 + h1 * amw) / (1.0 + h2 * amw);
+    let tw1166 = (1.0 + h1 * 1.66) / (1.0 + h2 * 1.66);
+    let d0 = 0.57664 - 0.024743 * alpha;
+    let d1 = (0.093942 - 0.2269 * alpha + 0.12848 * alpha * alpha) / (1.0 + 0.6418 * alpha);
+    let d2 = (-0.093819 + 0.36668 * alpha - 0.12775 * alpha * alpha) / (1.0 - 0.11651 * alpha);
+    let d3 = alpha * (0.15232 - 0.087214 * alpha + 0.012664 * alpha * alpha)
+        / (1.0 - 0.90454 * alpha + 0.26167 * alpha * alpha);
+    let ua1 = ln(1.0 + ama * beta);
+    let lam1 = (d0 + d1 * ua1 + d2 * ua1 * ua1) / (1.0 + d3 * ua1 * ua1);
+    let ta1 = (beta * powf(lam1, -alpha)).abs();
+    let ta_1 = exp(-ama * ta1);
+    let tas1 = exp(-ama * 0.92 * ta1);
+    let br1 = 0.5 * (0.89013 - 0.0049558 * am_r + 0.000045721 * am_r * am_r);
+    #[allow(clippy::approx_constant, reason = "Gueymard's published coefficient, not ln 2")]
+    let ba = 1.0 - exp(-0.6931 - 1.8326 * mu0);
+    let k0 = (3.715 + 0.368 * ama + 0.036294 * ama * ama) / (1.0 + 0.0009391 * ama * ama);
+    let k1 = (-0.164 - 0.72567 * ama + 0.20701 * ama * ama) / (1.0 + 0.0019012 * ama * ama);
+    let k2 = (-0.052288 + 0.31902 * ama + 0.17871 * ama * ama) / (1.0 + 0.0069592 * ama * ama);
+    let fa1 = (k0 + k1 * ta1) / (1.0 + k2 * ta1);
+    let rs1 = (0.13363 + 0.00077358 * alpha + beta * (0.37567 + 0.22946 * alpha) / (1.0 - 0.10832 * alpha))
+        / (1.0 + beta * (0.84057 + 0.68683 * alpha) / (1.0 - 0.08158 * alpha));
+
+    // Band 2 (0.70 to 4 µm): no ozone, no NO₂.
+    let tr2 = (1.0 - 0.010394 * am_re) / (1.0 - 0.00011042 * am_re * am_re);
+    let tg2 = (1.0 + 0.27284 * am_re - 0.00063699 * am_re * am_re) / (1.0 + 0.30306 * am_re);
+    let c1 = wv * (19.566 - 1.6506 * wv + 1.0672 * wv * wv) / (1.0 + 5.4248 * wv + 1.6005 * wv * wv);
+    let c2 = wv * (0.50158 - 0.14732 * wv + 0.047584 * wv * wv) / (1.0 + 1.1811 * wv + 1.0699 * wv * wv);
+    let c3 = wv * (21.286 - 0.39232 * wv + 1.2692 * wv * wv) / (1.0 + 4.8318 * wv + 1.412 * wv * wv);
+    let c4 = wv * (0.70992 - 0.23155 * wv + 0.096514 * wv * wv) / (1.0 + 0.44907 * wv + 0.75425 * wv * wv);
+    let tw2 = (1.0 + c1 * amw + c2 * amw * amw) / (1.0 + c3 * amw + c4 * amw * amw);
+    let tw2166 = (1.0 + c1 * 1.66 + c2 * 1.66 * 1.66) / (1.0 + c3 * 1.66 + c4 * 1.66 * 1.66);
+    let e0 = (1.183 - 0.022989 * alpha + 0.020829 * alpha * alpha) / (1.0 + 0.11133 * alpha);
+    let e1 = (-0.50003 - 0.18329 * alpha + 0.23835 * alpha * alpha) / (1.0 + 1.6756 * alpha);
+    let e2 = (-0.50001 + 1.1414 * alpha + 0.0083589 * alpha * alpha) / (1.0 + 11.168 * alpha);
+    let e3 = (-0.70003 - 0.73587 * alpha + 0.51509 * alpha * alpha) / (1.0 + 4.7665 * alpha);
+    let ua2 = ln(1.0 + ama * beta);
+    let lam2 = (e0 + e1 * ua2 + e2 * ua2 * ua2) / (1.0 + e3 * ua2);
+    // bsrn takes this power in complex numbers: a negative λ₂ keeps its magnitude.
+    let ta2 = beta.abs() * powf(lam2.abs(), -alpha);
+    let ta_2 = exp(-ama * ta2);
+    let tas2 = exp(-ama * 0.84 * ta2);
+    let br2 = 0.5;
+    let m0 = (3.4352 + 0.65267 * ama + 0.00034328 * ama * ama) / (1.0 + 0.034388 * powf(ama, 1.5));
+    let m1 = (1.231 - 1.63853 * ama + 0.20667 * ama * ama) / (1.0 + 0.1451 * powf(ama, 1.5));
+    let m2 = (0.8889 - 0.55063 * ama + 0.50152 * ama * ama) / (1.0 + 0.14865 * powf(ama, 1.5));
+    let fa2 = (m0 + m1 * ta2) / (1.0 + m2 * ta2);
+    let rs2 = (0.010191 + 0.00085547 * alpha + beta * (0.14618 + 0.062758 * alpha) / (1.0 - 0.19402 * alpha))
+        / (1.0 + beta * (0.58101 + 0.17426 * alpha) / (1.0 - 0.17586 * alpha));
+
+    let e0n1 = sun.dni_extra_w_m2 * 0.46512;
+    let ebn1 = e0n1 * tr1 * tg1 * to1 * tn1 * tw1 * ta_1;
+    let edp1 = e0n1
+        * mu0
+        * to1
+        * tg1
+        * tn1166
+        * tw1166
+        * (br1 * (1.0 - tr1) * powf(ta_1, 0.25) + ba * fa1 * tr1 * (1.0 - powf(tas1, 0.25)));
+    let edd1 = rg * rs1 * (ebn1 * mu0 + edp1) / (1.0 - rg * rs1);
+    let e0n2 = sun.dni_extra_w_m2 * 0.51951;
+    let ebn2 = e0n2 * tr2 * tg2 * tw2 * ta_2;
+    let edp2 = e0n2
+        * mu0
+        * tg2
+        * tw2166
+        * (br2 * (1.0 - tr2) * powf(ta_2, 0.25) + ba * fa2 * tr2 * (1.0 - powf(tas2, 0.25)));
+    let edd2 = rg * rs2 * (ebn2 * mu0 + edp2) / (1.0 - rg * rs2);
+
+    let dni = ebn1 + ebn2;
+    let dhi = edp1 + edd1 + edp2 + edd2;
+    let ghi = dni * mu0 + dhi;
+    let negative_is_nan = |x: f64| if x < 0.0 { f64::NAN } else { x };
+    Components { ghi: negative_is_nan(ghi), dni: negative_is_nan(dni), dhi: negative_is_nan(dhi) }
 }
 
 /// Clear-sky GHI, DNI and DHI by Ineichen and Perez (2002), as pvlib's

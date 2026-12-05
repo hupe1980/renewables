@@ -17,6 +17,7 @@ weight = 80
 | Clear sky, Haurwitz | `irradiance::clear_sky_haurwitz` | pvlib `clearsky.haurwitz` | ✅ |
 | Decomposition, Erbs | `irradiance::erbs` | pvlib `erbs` | ✅ |
 | Decomposition, Engerer2 (six resolutions) | `irradiance::engerer2` | bsrn `engerer2_separation` | ✅ 4e-13 W/m² |
+| Decomposition, YANG4 (one minute, with the hour's Engerer2) | `irradiance::yang4`, `hourly_diffuse_fraction` | bsrn `yang4_separation` | ✅ 6e-13 W/m² |
 | Apparent solar time, Ridley | `sun::solar_time_h`, `SunPosition::solar_time_h` | bsrn `_apparent_solar_time` | ✅ |
 | BSRN quality control: limits, closure, diffuse ratio | `quality::check`, `ghi`, `dni`, `dhi`, `closure_holds`, `diffuse_ratio_holds` | bsrn `qc` | ✅ every flag |
 | Transposition: isotropic, Hay–Davies, HDKR; ground | `irradiance::isotropic`, `hay_davies`, `hdkr`, `ground_diffuse` | pvlib `isotropic`, `haydavies`, `reindl`, `get_ground_diffuse` | ✅ |
@@ -24,6 +25,7 @@ weight = 80
 | PVWatts DC, Marion correction, losses, inverter | `pv::pvwatts_dc`, `pvwatts_dc_marion`, `pvwatts_losses`, `pvwatts_inverter` | pvlib `pvsystem`, `inverter` | ✅ |
 | Transposition: Perez 1990 | `irradiance::perez` | pvlib `perez` | ✅ |
 | Clear sky, Ineichen–Perez | `irradiance::clear_sky_ineichen` | pvlib `clearsky.ineichen` | ✅ |
+| Clear sky, REST2 (aerosols, water, ozone, NO₂) | `irradiance::clear_sky_rest2`, `Rest2Atmosphere` | bsrn `rest2_model` | ✅ 1e-15 relative |
 | Airmass, Kasten–Young; pressure | `atmosphere::airmass_relative`, `airmass_absolute`, `pressure_at_altitude` | pvlib `atmosphere` | ✅ |
 | Incidence-angle modifiers: physical, Martin–Ruiz | `pv::iam::physical`, `martin_ruiz` | pvlib `iam` | ✅ |
 | Plant chain: several arrays, export limit, horizon, two grades | `pv::System` | pvlib composition (`pvwatts_multi`) | ✅ 1e-9 relative |
@@ -40,10 +42,11 @@ weight = 80
 | Cell temperature: SAPM | `pv::temperature::sapm`, `Sapm` | pvlib `temperature.sapm_cell` | ✅ |
 | Performance ratio: IEC 61724-1, temperature-corrected (NREL) | `pv::performance_ratio`, `performance_ratio_corrected`, `weighted_cell_temperature` | pvanalytics `performance_ratio_nrel`; pvlib `pvwatts_dc(temp_ref)` | ✅ |
 | Variability index | `quality::variability_index` | pvanalytics `variability_index` | ✅ |
+| Orientation and kWp from clear-sky measurements | `pv::System::fit`, `Observation`, `Fit` | pvanalytics `infer_orientation_fit_pvwatts` | ✅ 0.1°, 0.1 % |
 
 A two-array plant evaluation, SPA included, takes about 1.4 µs on a laptop (release
 build); with the interval sun about 3 µs. A power curve reading takes about 3 ns; Engerer2
-with a quality check about 30 ns.
+with a quality check about 30 ns; REST2 with YANG4 about 90 ns.
 
 ## Not in scope
 

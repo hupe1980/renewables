@@ -457,6 +457,31 @@ fn a_year_of_quarter_hours_in_under_100_ms() {
         dni / 35_040.0
     );
     assert!(took.as_secs_f64() / 35_040.0 < 1e-6);
+    // REST2 and YANG4 on the same suns.
+    let atmosphere = irradiance::Rest2Atmosphere {
+        pressure_pa: 101_000.0,
+        albedo: 0.2,
+        angstrom_alpha: 1.3,
+        angstrom_beta: 0.06,
+        ozone_atm_cm: 0.33,
+        precipitable_water_cm: 2.0,
+        no2_atm_cm: 0.0002,
+    };
+    let start = std::time::Instant::now();
+    let (mut ghi, mut dhi) = (0.0, 0.0);
+    for &s in &suns {
+        let clear = irradiance::clear_sky_rest2(s, std::hint::black_box(atmosphere));
+        ghi += clear.ghi;
+        dhi += irradiance::yang4(0.7 * clear.ghi, clear.ghi, s, 0.4).dhi;
+    }
+    let took = start.elapsed();
+    eprintln!(
+        "rest2 + yang4: 35,040 in {took:?} ({:?} each); mean GHI {:.0}, DHI {:.0}",
+        took / 35_040,
+        ghi / 35_040.0,
+        dhi / 35_040.0
+    );
+    assert!(took.as_secs_f64() / 35_040.0 < 2e-6);
     // Clear-sky detection on a year of one-minute GHI (clear mornings, cloudy afternoons).
     let model: Vec<f64> = (0..525_600)
         .map(|i| {
@@ -474,6 +499,13 @@ fn a_year_of_quarter_hours_in_under_100_ms() {
     let took = start.elapsed();
     eprintln!("clear-sky detection: a year of minutes in {took:?}; {d:?}");
     assert!(took.as_secs_f64() < 2.0);
+    // The orientation fit on a year of clear-sky hours.
+    let observations = clear_sky_year(&single(32.0, 205.0, 9_000.0), false);
+    let start = std::time::Instant::now();
+    let fit = single(30.0, 180.0, 1_000.0).fit(&observations, 0.0..=90.0, 0.0..=359.9).unwrap();
+    let took = start.elapsed();
+    eprintln!("fit: {} hours in {took:?}; {fit:?}", observations.len());
+    assert!(took.as_secs_f64() < 1.0);
 }
 
 // ── Several arrays on one inverter ─────────────────────────────────────────────────────
@@ -714,7 +746,7 @@ fn the_curve_on_the_tenth_grid_is_the_linear_interpolation() {
         let want = if v < 3.0 || v > 25.0 {
             0.0
         } else {
-            // The bracketing published points, by hand: the BilAReM 0.1 m/s grid.
+            // The bracketing published points, by hand: the 0.1 m/s grid.
             let (lo, hi) =
                 curve.points().windows(2).map(|w| (w[0], w[1])).find(|(a, b)| a.0 <= v && v <= b.0).unwrap();
             lo.1 + (hi.1 - lo.1) * (v - lo.0) / (hi.0 - lo.0)
@@ -870,6 +902,62 @@ fn engerer2_follows_the_night_and_nan_policies() {
         let c = irradiance::engerer2(500.0, f64::NAN, noon, r);
         assert!(c.dni.is_nan() && c.dhi.is_nan(), "{c:?}");
     }
+}
+
+#[test]
+fn yang4_and_rest2_follow_the_night_and_nan_policies() {
+    let night = sun::position(berlin(), at(2026, 12, 21, 22, 0));
+    let noon = sun::position(berlin(), at(2026, 6, 21, 11, 0));
+    assert_eq!(irradiance::yang4(500.0, 600.0, night, 0.3), Components::NIGHT);
+    let c = irradiance::yang4(f64::NAN, 900.0, noon, 0.3);
+    assert!(c.dni.is_nan() && c.dhi.is_nan(), "{c:?}");
+    let c = irradiance::yang4(500.0, 900.0, noon, f64::NAN);
+    assert!(c.dni.is_nan() && c.dhi.is_nan(), "{c:?}");
+    // An hour mostly missing, or a night hour, has no Engerer2 input.
+    assert!(irradiance::hourly_diffuse_fraction([(500.0, 900.0), (f64::NAN, 900.0)], noon).is_nan());
+    assert!(irradiance::hourly_diffuse_fraction([(500.0, 900.0); 3], night).is_nan());
+    assert!(irradiance::hourly_diffuse_fraction(std::iter::empty(), noon).is_nan());
+    let atmosphere = irradiance::Rest2Atmosphere {
+        pressure_pa: 101_325.0,
+        albedo: 0.2,
+        angstrom_alpha: 1.3,
+        angstrom_beta: 0.05,
+        ozone_atm_cm: 0.3,
+        precipitable_water_cm: 1.5,
+        no2_atm_cm: 0.0002,
+    };
+    assert_eq!(irradiance::clear_sky_rest2(night, atmosphere), Components::NIGHT);
+    let c = irradiance::clear_sky_rest2(
+        noon,
+        irradiance::Rest2Atmosphere { angstrom_beta: f64::NAN, ..atmosphere },
+    );
+    assert!(c.ghi.is_nan(), "{c:?}");
+}
+
+#[test]
+fn rest2_dims_with_aerosol_and_water_and_closes() {
+    let s = sun::position(berlin(), at(2026, 6, 21, 11, 0));
+    let clean = irradiance::Rest2Atmosphere {
+        pressure_pa: 101_325.0,
+        albedo: 0.2,
+        angstrom_alpha: 1.3,
+        angstrom_beta: 0.02,
+        ozone_atm_cm: 0.3,
+        precipitable_water_cm: 0.5,
+        no2_atm_cm: 0.0002,
+    };
+    let a = irradiance::clear_sky_rest2(s, clean);
+    let hazy = irradiance::clear_sky_rest2(s, irradiance::Rest2Atmosphere { angstrom_beta: 0.3, ..clean });
+    let humid =
+        irradiance::clear_sky_rest2(s, irradiance::Rest2Atmosphere { precipitable_water_cm: 4.0, ..clean });
+    assert!(hazy.dni < 0.8 * a.dni && hazy.dhi > a.dhi, "{a:?} {hazy:?}");
+    assert!(humid.ghi < a.ghi, "{a:?} {humid:?}");
+    // Closure on the geometric zenith.
+    let back = a.dni * s.zenith_deg().to_radians().cos() + a.dhi;
+    assert!((back - a.ghi).abs() < 1e-9 * a.ghi);
+    // Within 5 % of Ineichen at turbidity 2 on a very clean, dry day.
+    let ineichen = irradiance::clear_sky_ineichen(s, berlin(), 2.0);
+    assert!((a.ghi / ineichen.ghi - 1.0).abs() < 0.05, "{a:?} {ineichen:?}");
 }
 
 #[test]
@@ -1197,4 +1285,126 @@ fn variability_index_skips_gaps_and_is_one_on_the_clear_sky() {
     let gap = [(0.0, 0.0), (f64::NAN, 100.0), (250.0, 250.0), (300.0, 300.0)];
     assert_eq!(quality::variability_index(gap, irradiance::Resolution::OneMinute), 1.0);
     assert!(quality::variability_index([(1.0, 1.0)], irradiance::Resolution::OneMinute).is_nan());
+}
+
+// ── Orientation and size from measurements ────────────────────────────────────────────────
+
+/// Clear-sky hours over 2026 at Berlin, the AC power `truth` delivers, with the sun at the
+/// instant or as the mean over the hour.
+fn clear_sky_year(truth: &pv::System, interval_mean: bool) -> Vec<pv::Observation> {
+    let start = 1_767_225_600; // 2026-01-01
+    (0..365 * 24)
+        .map(|h| {
+            let t = UtcTime::from_unix(start + 3_600 * h);
+            if interval_mean {
+                sun::position_during(berlin(), t, UtcTime::from_unix(start + 3_600 * (h + 1)))
+            } else {
+                sun::position(berlin(), t)
+            }
+        })
+        .filter(|s| s.is_up())
+        .map(|sun| {
+            let weather =
+                pv::Weather::from_components(irradiance::clear_sky_ineichen(sun, berlin(), 3.0), 12.0, 3.0);
+            pv::Observation { sun, weather, ac_w: truth.ac_power(sun, weather, Grade::Forecast) }
+        })
+        .collect()
+}
+
+fn single(tilt: f64, azimuth: f64, p_dc0_w: f64) -> pv::System {
+    pv::System::new(
+        [pv::Array::new(Surface::new(tilt, azimuth).unwrap(), p_dc0_w).unwrap()],
+        pv::Inverter::pvwatts(8_000.0, 0.96).unwrap(),
+    )
+}
+
+fn assert_fit(fit: pv::Fit, tilt: f64, azimuth: f64, p_dc0_w: f64) {
+    assert!((fit.surface.tilt_deg() - tilt).abs() <= 0.1, "{fit:?}");
+    assert!((fit.surface.azimuth_deg() - azimuth).abs() <= 0.1, "{fit:?}");
+    assert!((fit.p_dc0_w / p_dc0_w - 1.0).abs() < 1e-3, "{fit:?}");
+}
+
+#[test]
+fn fit_finds_an_orientation_across_north() {
+    let guess = single(30.0, 180.0, 1_000.0);
+    for (tilt, azimuth) in [(25.0, 340.0), (15.0, 10.0)] {
+        let observations = clear_sky_year(&single(tilt, azimuth, 6_000.0), false);
+        let fit = guess.fit(&observations, 0.0..=90.0, 300.0..=420.0).unwrap();
+        assert_fit(fit, tilt, azimuth, 6_000.0);
+        assert!(fit.rmse_w < 1.0, "{fit:?}");
+    }
+}
+
+#[test]
+fn fit_leaves_out_clipping_curtailment_and_a_low_sun() {
+    // 12 kWp behind an 8 kW inverter and a 5 kW export limit: the middle of every clear
+    // day is cut off, and the fit has to work from the shoulders.
+    let truth = single(35.0, 190.0, 12_000.0).with_export_limit(5_000.0).unwrap();
+    let mut observations = clear_sky_year(&truth, false);
+    let unlimited = single(35.0, 190.0, 12_000.0)
+        .fit(&clear_sky_year(&single(35.0, 190.0, 12_000.0), false), 0.0..=90.0, 90.0..=270.0)
+        .unwrap();
+    // A low-sun sample a meter got wrong changes nothing.
+    let low = observations.iter().position(|o| o.sun.apparent_elevation_deg < 5.0).unwrap();
+    observations[low].ac_w = 4_000.0;
+    let fit = single(30.0, 180.0, 1_000.0).with_export_limit(5_000.0).unwrap().fit(
+        &observations,
+        0.0..=90.0,
+        90.0..=270.0,
+    );
+    let fit = fit.unwrap();
+    assert_fit(fit, 35.0, 190.0, 12_000.0);
+    assert!(fit.samples < unlimited.samples, "{} vs {}", fit.samples, unlimited.samples);
+}
+
+#[test]
+fn fit_works_on_interval_means() {
+    let truth = single(40.0, 160.0, 7_000.0);
+    let observations = clear_sky_year(&truth, true);
+    let fit = single(30.0, 180.0, 1_000.0).fit(&observations, 0.0..=90.0, 90.0..=270.0).unwrap();
+    assert_fit(fit, 40.0, 160.0, 7_000.0);
+}
+
+#[test]
+fn fit_refuses_bad_ranges_and_too_few_samples() {
+    let guess = single(30.0, 180.0, 1_000.0);
+    let observations = clear_sky_year(&single(30.0, 180.0, 5_000.0), false);
+    let refused = |tilt: std::ops::RangeInclusive<f64>, azimuth: std::ops::RangeInclusive<f64>| match guess
+        .fit(&observations, tilt, azimuth)
+    {
+        Err(Error::OutOfRange { what, .. } | Error::NotFinite { what, .. }) => what,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(refused(-1.0..=90.0, 0.0..=359.0), "tilt_deg start");
+    assert_eq!(refused(40.0..=10.0, 0.0..=359.0), "tilt_deg end");
+    assert_eq!(refused(0.0..=95.0, 0.0..=359.0), "tilt_deg end");
+    assert_eq!(refused(f64::NAN..=90.0, 0.0..=359.0), "tilt_deg start");
+    assert_eq!(refused(0.0..=90.0, 360.0..=400.0), "azimuth_deg start");
+    assert_eq!(refused(0.0..=90.0, 200.0..=100.0), "azimuth_deg end");
+    assert_eq!(refused(0.0..=90.0, 10.0..=371.0), "azimuth_deg end");
+    let night: Vec<_> = observations
+        .iter()
+        .map(|o| pv::Observation { ac_w: 0.0, ..*o })
+        .chain(observations.iter().take(2).copied())
+        .collect();
+    let few = guess.fit(&night, 0.0..=90.0, 0.0..=359.0);
+    assert!(matches!(few, Err(Error::OutOfRange { what: "usable observations", .. })), "{few:?}");
+}
+
+#[test]
+fn fit_is_repeatable_and_its_rmse_shows_clouds() {
+    let truth = single(30.0, 200.0, 6_000.0);
+    let clean = clear_sky_year(&truth, false);
+    let guess = single(30.0, 180.0, 1_000.0);
+    let first = guess.fit(&clean, 0.0..=90.0, 90.0..=270.0).unwrap();
+    assert_eq!(first, guess.fit(&clean, 0.0..=90.0, 90.0..=270.0).unwrap());
+    assert!(first.rmse_w < 1.0, "{first:?}");
+    // Clouds on every third hour: the fit still answers, and says it fits badly.
+    let cloudy: Vec<_> = clean
+        .iter()
+        .enumerate()
+        .map(|(i, o)| pv::Observation { ac_w: if i % 3 == 0 { 0.4 * o.ac_w } else { o.ac_w }, ..*o })
+        .collect();
+    let fit = guess.fit(&cloudy, 0.0..=90.0, 90.0..=270.0).unwrap();
+    assert!(fit.rmse_w > 300.0, "{fit:?}");
 }

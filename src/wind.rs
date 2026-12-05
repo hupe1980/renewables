@@ -2,9 +2,10 @@
 //!
 //! A [`PowerCurve`] is the turbine's published table of wind speed against electrical
 //! power, read by linear interpolation between its points, with an explicit cut-in and
-//! cut-out. It is the theoretical power `P_theo` of a Redispatch lost-energy claim
-//! (BilAReM 3.2.2.1: the certified curve, intermediate steps interpolated linearly, no
-//! density correction).
+//! cut-out, for forecasts and plausibility checks. The `P_theo` of a Redispatch lost-energy
+//! claim is a rule both parties reproduce to the last digit, in exact decimals: use
+//! [`bilarem::wind::CertifiedCurve`](https://docs.rs/bilarem/latest/bilarem/wind/struct.CertifiedCurve.html), fed with the hub-height wind speed from
+//! [`speed_at_height`].
 //!
 //! ```
 //! use renewables::wind::{Averaging, PowerCurve};
@@ -42,7 +43,7 @@ use crate::math::{ln, powf};
 ///
 /// The power is 0 below the cut-in and above the cut-out; the cut-out speed itself
 /// produces, as certified tables list the rated power there. Between points the curve is
-/// linear (IEC 61400-12-1, BilAReM 3.2.2.1), with numpy `interp`'s arithmetic, so it equals
+/// linear (IEC 61400-12-1), with numpy `interp`'s arithmetic, so it equals
 /// windpowerlib's `power_curve`. Reading a 0.1 m/s grid interpolated from the table gives
 /// the same values as reading the curve at a 0.1 m/s speed directly. The curve is used as
 /// published: no air-density correction, no hysteresis around the cut-out.
@@ -168,8 +169,8 @@ impl<C: AsRef<[(f64, f64)]>> PowerCurve<C> {
     /// `(1.225 / ρ)^e`, with `e` rising from 1/3 at 7.5 m/s to 2/3 at 12.5 m/s.
     ///
     /// For forecasts and plausibility at sites whose air is thinner or denser than standard
-    /// (altitude, temperature). A lost-energy claim reads the certified curve as published:
-    /// use [`power`](Self::power).
+    /// (altitude, temperature). A lost-energy claim reads the certified curve as published,
+    /// in bilarem.
     ///
     /// The cut-in and cut-out stay at the speeds you gave (they are controller settings).
     /// Between them: 0 below the first scaled point (as windpowerlib), the last point's power
@@ -225,9 +226,8 @@ impl<C: AsRef<[(f64, f64)]>> PowerCurve<C> {
     /// The mean power in W over an interval from finer wind speeds in m/s (one-minute or
     /// ten-second values in a quarter hour), by the named [`Averaging`].
     ///
-    /// There is no default: BilAReM's "durchschnittliche theoretische Leistung" can be read
-    /// either way, and the two differ where the curve bends. NaN for an empty slice or any
-    /// NaN speed.
+    /// There is no default: the two readings differ where the curve bends, and the choice
+    /// belongs in the caller's code. NaN for an empty slice or any NaN speed.
     ///
     /// ```compile_fail,E0061
     /// # let curve = renewables::wind::PowerCurve::new([(3.0, 0.0), (25.0, 1.0)], 3.0, 25.0).unwrap();

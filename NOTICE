@@ -16,9 +16,10 @@ pvlib-python 0.16.1 — BSD 3-Clause License
 bsrn 0.2.1 — MIT License
   Copyright (c) 2024 Dazhi Yang
   https://github.com/dazhiyang/bsrn
-  The test fixtures in tests/fixtures/bsrn-0.2.1/ are bsrn's outputs. The Engerer2
-  coefficients in src/irradiance.rs are the published values of Bright and Engerer
-  (2019), as bsrn lists them.
+  The test fixtures in tests/fixtures/bsrn-0.2.1/ are bsrn's outputs. The Engerer2 and
+  YANG4 coefficients in src/irradiance.rs are the published values of Bright and Engerer
+  (2019) and Yang (2021), as bsrn lists them; the REST2 coefficients are Gueymard's
+  (2008), ported from bsrn's rest2_model.
 
 pvanalytics 0.2.2 — MIT License
   Copyright (c) 2020 pvlib python Contributors
@@ -57,7 +58,12 @@ Models and their sources:
     116, 215–237. Bright, J. M. and Engerer, N. A. (2019). Engerer2: Global
     re-parameterisation, update, and validation of an irradiance separation model at
     different temporal resolutions. Journal of Renewable and Sustainable Energy 11(3),
-    033701.
+    033701. Yang, D. (2021). Temporal-resolution cascade model for separation of 1-min
+    beam and diffuse irradiance. Journal of Renewable and Sustainable Energy 13(5),
+    056101.
+  REST2 clear sky: Gueymard, C. A. (2008). REST2: High-performance solar radiation model
+    for cloudless-sky irradiance, illuminance, and photosynthetically active radiation.
+    Solar Energy 82(3), 272–285.
   Apparent solar time: Ridley, B., Boland, J. and Lauret, P. (2010). Modelling of diffuse
     solar fraction with multiple predictors. Renewable Energy 35(2), 478–483.
   Quality control: Long, C. N. and Shi, Y. (2008). An automated quality assessment and
@@ -93,9 +99,7 @@ Models and their sources:
     photovoltaic module performance. 33rd IEEE PVSC.
   Wind power curve, air density, normalised wind speed: IEC 61400-12-1:2022. Wind energy
     generation systems — Part 12-1: Power performance measurements of electricity
-    producing wind turbines. Linear interpolation of certified curves: Bundesnetzagentur,
-    BK6-23-241, Anlage "Bilanzieller Ausgleich von Redispatch-Maßnahmen" (BilAReM),
-    Kap. 3.2.2.1.
+    producing wind turbines.
   Density-corrected power curve: Svenningsen, L. (2010). Power Curve Air Density
     Correction and Other Power Curve Options in WindPRO. EMD International.
   Wind profiles: the logarithmic profile of a neutral surface layer with a displacement

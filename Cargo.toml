@@ -1,6 +1,6 @@
 [package]
 name = "renewables"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
 description = "PV and wind power from weather and plant data, checked against pvlib, bsrn, pvanalytics, windpowerlib and OpenOA. no_std, no allocation, no dependencies."
@@ -31,6 +31,9 @@ time = { version = "0.3.47", optional = true, default-features = false }
 
 [dev-dependencies]
 proptest = "1.12"
+# The settlement crate the module-plane irradiance and hub wind are handed to: the
+# handover test compiles against it.
+bilarem = "0.3"
 jiff = { version = "1.1", default-features = true }
 time = { version = "0.3.47", features = ["macros"] }
 

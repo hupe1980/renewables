@@ -1,14 +1,17 @@
 +++
 title = "Wind power curves"
-description = "Wind power in Rust: the certified power curve (linear, cut-in, cut-out, quarter-hour means), a forecast's wind taken to hub height, hub air density and the density-corrected curve, checked against windpowerlib and OpenOA."
+description = "Wind power in Rust: the published power curve (linear, cut-in, cut-out, quarter-hour means), a forecast's wind taken to hub height, hub air density and the density-corrected curve, checked against windpowerlib and OpenOA."
 weight = 38
 +++
 
 A turbine's **power curve** is its certified table of wind speed at hub height against
-electrical power. Reading it at a measured speed gives the power the turbine could have
-produced. In a Redispatch lost-energy claim that number is `P_theo`. renewables reads the
-curve. The claim itself (correction factors, comparison periods, money) belongs to the
-settlement engine.
+electrical power. Reading it at a speed gives the power the turbine could produce: for
+forecasts, and to check a turbine's output for plausibility.
+
+For a Redispatch lost-energy claim, the theoretical power `P_theo` is a rule both parties
+reproduce to the last digit. That is [bilarem](https://docs.rs/bilarem)'s
+`wind::CertifiedCurve`, in exact decimals; renewables gives it the hub-height wind speed
+([below](#from-a-weather-forecast-to-the-hub)).
 
 ## A curve in five lines
 
@@ -23,8 +26,8 @@ const CURVE: &[(f64, f64)] = &[
 ];
 let curve = PowerCurve::new(CURVE, 3.0, 25.0)?;
 
-let p_theo = curve.power(7.4); // W at 7.4 m/s
-assert!((p_theo - 1_330_000.0).abs() < 1e-6);
+let p_w = curve.power(7.4); // W at 7.4 m/s
+assert!((p_w - 1_330_000.0).abs() < 1e-6);
 # Ok::<(), renewables::Error>(())
 ```
 
@@ -42,28 +45,24 @@ from the manufacturer's file. The curve keeps your storage and never allocates.
 | above the cut-out | 0 |
 | NaN | NaN |
 
-The interpolation is linear, as IEC 61400-12-1 does it. The BNetzA's BilAReM annex
-(3.2.2.1) asks for the same thing: if the curve is not published in 0.1 m/s steps, *"sind
-anhand der vorhandenen Werte die Zwischenschritte linear zu interpolieren"* (fill in the
-steps in between by linear interpolation). Interpolating onto a 0.1 m/s grid and then
-reading a speed with 0.1 m/s resolution gives the same number as reading the curve
-directly. A test pins this on every 0.1 m/s step from 0 to 30 m/s.
+The interpolation is linear, as IEC 61400-12-1 does it. Interpolating onto a 0.1 m/s grid
+and then reading a speed with 0.1 m/s resolution gives the same number as reading the
+curve directly. A test pins this on every 0.1 m/s step from 0 to 30 m/s.
 
-The curve is used **as published**: no air-density correction, which BilAReM does not
-apply to the certified curve, and no hysteresis around the cut-out.
+`power` reads the curve **as published**: no air-density correction (that is
+`power_at_density`) and no hysteresis around the cut-out.
 
 ## A quarter hour from finer speeds
 
-A quarter-hour `P_theo` from one-minute or ten-second speeds can mean two things:
+A quarter-hour mean from one-minute or ten-second speeds can mean two things:
 
 | `Averaging` | Formula | Differs where |
 |---|---|---|
 | `CurveAtMeanSpeed` | `P(mean(v))` | |
 | `MeanOfCurve` | `mean(P(v))` | the curve bends: below at the rated knee, above near the cut-in, and it counts minutes above the cut-out as 0 |
 
-BilAReM's *"durchschnittliche theoretische Leistung"* (average theoretical power) can be
-read either way. renewables does not pick one: `interval_mean` takes the `Averaging` as a
-required argument, so the choice is visible in the code that settles the claim.
+renewables does not pick one: `interval_mean` takes the `Averaging` as a required
+argument, so the choice is visible in your code.
 
 ```rust,hide_lines=1 2 7
 # use renewables::wind::{Averaging, PowerCurve};
@@ -141,7 +140,7 @@ stable and the wind at the hub much stronger than either predicts: prefer the mo
 (Svenningsen 2010), as windpowerlib does. The cut-in and cut-out stay where you put them;
 above the last scaled point the turbine stays at the last point's power. It is for
 forecasts and plausibility only: a lost-energy claim reads the certified curve as
-published.
+published, in bilarem.
 
 ## Compared with windpowerlib and OpenOA
 
