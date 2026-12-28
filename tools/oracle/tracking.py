@@ -31,6 +31,11 @@ def integrated(surface_tilt, gcr, **_):
     return np.array(value)
 
 
+def angle(degrees):
+    """0 for rounding noise: rows that touch (gcr 1) lie flat, and the noise differs by platform."""
+    return 0.0 if abs(degrees) < 1e-12 else float(degrees)
+
+
 def trackers():
     rows = []
     axes = [(0, 180, 60, 0.4, 0), (0, 0, 90, 0.4, 0), (0, 90, 45, 0.6, 0), (20, 180, 60, 0.35, 0),
@@ -40,7 +45,7 @@ def trackers():
             for sun_azimuth in np.arange(7.0, 360.0, 23.0):
                 r = tracking.singleaxis(zenith, sun_azimuth, tilt, azimuth, largest, gcr > 0, gcr or 0.5, cross)
                 rows.append([tilt, azimuth, largest, gcr, cross, zenith, sun_azimuth,
-                             *[float(r[k][0]) for k in ("tracker_theta", "surface_tilt", "surface_azimuth")]])
+                             *[angle(r[k][0]) for k in ("tracker_theta", "surface_tilt", "surface_azimuth")]])
     _common.write("tracker", "tracking.py",
                   ["axis_tilt", "axis_azimuth", "max_angle", "gcr", "cross_axis_tilt", "zenith", "azimuth",
                    "rotation", "surface_tilt", "surface_azimuth"], rows, 0.0, 1e-9)
