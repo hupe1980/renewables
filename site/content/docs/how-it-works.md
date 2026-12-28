@@ -1,6 +1,6 @@
 +++
 title = "How it works"
-description = "From the sun's position to AC watts: the physics of a PV yield model (SPA, Erbs, Engerer2, Perez, IAM, Faiman, PVWatts, horizon, interval means), each step with its equation, assumptions and the renewables function."
+description = "The physics of a PV yield model step by step: SPA, DIRINT and Erbs, Perez, IAM, Faiman and PVWatts, with equations, assumptions and references."
 weight = 15
 +++
 
@@ -40,7 +40,7 @@ implements the NREL Solar Position Algorithm (Reda and Andreas, 2004), accurate 
 ±0.0003° from the year −2000 to 6000. It needs ΔT, the difference between the uniform time
 of the ephemeris and clock time (about 69 s in 2026), which `sun::delta_t` estimates with
 Espenak and Meeus's 2006 polynomials, as pvlib does (75.4 s for 2026; the 6 s difference
-moves the sun by under 0.03°).
+moves the sun by about 0.0001°).
 
 Near the horizon the atmosphere bends light: the sun appears up to about 0.6° higher than
 it geometrically is, and it rises a few minutes earlier. renewables feeds the **apparent**
@@ -63,20 +63,18 @@ orbit, Spencer 1971). Erbs, Klein and Duffie (1982) fitted the diffuse fraction 
 | > 0.80 (clear) | 0.165 |
 
 Then `DNI = (GHI − DHI) / cos z`. Decomposition is the largest modelling error in the
-chain: one number cannot tell a thin veil from broken clouds, and hourly DNI errors of
-20 % or more are common. If you have measured or forecast DNI and DHI, give them
+chain: one number cannot tell a thin veil from broken clouds. Erbs' hourly DNI is off by
+25 % (RMSE) at German stations. If you have measured or forecast DNI and DHI, give them
 directly with `pv::Weather::from_components` and this step is skipped.
 
-With a clear-sky GHI, [`irradiance::engerer2`](@/docs/irradiance-quality.md) does better:
-besides `kt` it reads how far the sky is from clear, the zenith, the solar time and cloud
-enhancement, with coefficients fitted for the data's averaging period (Bright and Engerer
-2019). Give the weather its clear sky (`Weather::from_ghi(…).with_clear_sky(clear,
-Resolution::Hourly)`) and the forecast grade splits with Engerer2; the settlement grade
-stays with Erbs, which pvlib reproduces. `breakdown(…).decomposition` says which ran.
-The clear sky should be the site's: Ineichen with the site's Linke turbidity, REST2, or the
-weather provider's clear-sky field. Haurwitz ignores altitude and turbidity. Under a
-clear, low winter sun Engerer2 finds more beam than Erbs, which overstates the diffuse
-share there, so a south roof's clear January day comes out about 8 % higher.
+[`irradiance::dirint`](https://docs.rs/renewables/latest/renewables/irradiance/fn.dirint.html)
+(Perez et al. 1992) does better. It starts from a clearness index corrected for the length of
+the light's path, then multiplies the beam by a factor from a table of 252 sky conditions. One
+of the table's axes is how steady the sky is: the change of clearness from the hour before and
+to the hour after. The settlement grade uses Erbs, the forecast grade DIRINT, and
+`breakdown(…).decomposition` says which ran. [Decomposition](@/docs/irradiance-quality.md)
+shows how to give it the neighbouring hours; [Accuracy](@/docs/accuracy.md) has the
+measurements.
 
 ## 3. Transposition: onto the module
 
@@ -101,7 +99,7 @@ Both grades use Perez; they differ in what they promise:
 | Grade | Promise |
 |---|---|
 | `Settlement` | a fixed pvlib composition (Erbs + Perez + physical IAM) a counterparty can reproduce; frozen within a major version |
-| `Forecast` | the most accurate set available for the input (Engerer2 when the weather carries a clear-sky GHI); may improve in a minor version |
+| `Forecast` | the set that [measured best](@/docs/accuracy.md) for the input (DIRINT + Perez + physical IAM); may improve in a minor version |
 
 Hay–Davies and HDKR stay available as plain functions.
 
@@ -111,7 +109,7 @@ the sun.
 ### Reflection at the glass
 
 At steep angles of incidence the module's glass reflects part of the beam: about 5 % at
-60°, all of it at 90°. The forecast grade multiplies the beam by the physical
+60°, all of it at 90°. Both grades multiply the beam by the physical
 incidence-angle modifier ([`pv::iam::physical`](https://docs.rs/renewables/latest/renewables/pv/iam/fn.physical.html),
 Fresnel's equations with absorption in 2 mm of glass, n = 1.526), as pvlib's `ModelChain`
 does; the diffuse light is left alone. The cells convert this **effective irradiance**;
@@ -185,12 +183,13 @@ finds the sunrise or sunset inside the interval to one second, places the sun in
 middle of the sunlit minutes, and records their share `f`. The plant divides the mean
 irradiance by `f` (the irradiance while the sun is up), runs the chain, and multiplies the
 power by `f`: the interval's mean power. NREL's SAM treats sunrise and sunset hours the
-same way. Against a one-minute simulation of clear days this keeps each day within 1 %.
+same way. Against a one-minute simulation of clear days this keeps each day within 1 % (settlement grade) or
+1.2 % (forecast grade).
 
 ## What the chain ignores
 
 Diffuse light blocked by the horizon; spectral effects; snow cover; soiling beyond the
-loss factor; bifacial gain; degradation over the years beyond the loss factor; mismatch
+loss factor; shade from one row on the front of the next; degradation over the years beyond the loss factor; mismatch
 between arrays on one MPP tracker. For most rooftop forecasts the weather input dominates:
 a 10 % error in forecast GHI is a 10 % error in power, larger than every modelling choice
 above.
@@ -200,7 +199,7 @@ above.
 - I. Reda, A. Andreas (2004), *Solar position algorithm for solar radiation applications*, Solar Energy 76(5).
 - J. W. Spencer (1971), *Fourier series representation of the position of the sun*, Search 2(5).
 - D. G. Erbs, S. A. Klein, J. A. Duffie (1982), *Estimation of the diffuse radiation fraction for hourly, daily and monthly-average global radiation*, Solar Energy 28(4).
-- J. M. Bright, N. A. Engerer (2019), *Engerer2: Global re-parameterisation, update, and validation of an irradiance separation model at different temporal resolutions*, Journal of Renewable and Sustainable Energy 11(3).
+- R. Perez, P. Ineichen, E. Maxwell, R. Seals, A. Zelenka (1992), *Dynamic global-to-direct irradiance conversion models*, ASHRAE Transactions 98(1).
 - J. E. Hay, J. A. Davies (1980), *Calculation of the solar radiation incident on an inclined surface*.
 - D. T. Reindl, W. A. Beckman, J. A. Duffie (1990), *Evaluation of hourly tilted surface radiation models*, Solar Energy 45(1).
 - R. Perez, P. Ineichen, R. Seals, J. Michalsky, R. Stewart (1990), *Modeling daylight availability and irradiance components from direct and global irradiance*, Solar Energy 44(5).

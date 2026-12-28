@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["bsrn==0.2.1"]
 # [tool.uv]
-# exclude-newer = "2026-12-01T00:00:00Z"
+# exclude-newer = "2026-12-28T00:00:00Z"
 # ///
 """bsrn references: Engerer2 and YANG4 separation, REST2 clear sky, apparent solar time,
 BSRN quality-control flags.

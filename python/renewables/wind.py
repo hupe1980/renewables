@@ -15,7 +15,7 @@ __all__ = ["PowerCurve", "normalise_wind_speed", "speed_at_height"]
 
 class PowerCurve:
     """A turbine's power curve: (wind speed m/s, power W) points, linear between them, 0
-    below cut-in and from cut-out (windpowerlib's `power_curve`).
+    below cut-in and above cut-out (windpowerlib's `power_curve`).
 
     For forecasts and plausibility. The certified curve of a Redispatch lost-energy claim
     is the `bilarem` package's.
@@ -37,6 +37,21 @@ class PowerCurve:
             cut_in_m_s=cut_in_m_s,
             cut_out_m_s=cut_out_m_s,
         )
+
+    @classmethod
+    def synthetic(
+        cls, rated_w: float, rotor_diameter_m: float, *, cut_out_m_s: float = 25.0
+    ) -> PowerCurve:
+        """A typical curve for a turbine known only by its nameplate (Ryberg et al. 2019, as
+        RESKit), for 100 to 1,000 W per m² of rotor.
+
+        For forecasts over many turbines, never for settlement: against 34 published curves
+        the yearly energy at a mean wind of 7.5 m/s was off by 2.6 % on average and 5.3 % at
+        worst.
+        """
+        self = cls.__new__(cls)
+        self._native = _native.PowerCurve.synthetic(rated_w, rotor_diameter_m, cut_out_m_s)
+        return self
 
     def __eq__(self, other: object) -> bool:
         return isinstance(other, type(self)) and self._native == other._native

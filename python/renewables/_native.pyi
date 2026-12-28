@@ -10,25 +10,30 @@ __all__ = [
     "Inverter",
     "Losses",
     "PowerCurve",
+    "Rows",
     "Site",
     "Sun",
     "Surface",
     "System",
+    "Tracker",
     "__version__",
     "clear_sky_haurwitz",
     "clear_sky_ineichen",
     "clear_sky_rest2",
     "detect_clear_sky",
+    "dirint",
     "elementwise",
     "engerer2",
     "erbs",
     "incidence_deg",
+    "infinite_sheds",
     "of_time",
     "performance_ratio",
     "performance_ratio_corrected",
     "quality_check",
     "sun_from_angles",
     "sun_position",
+    "track",
     "transpose",
     "variability_index",
     "weighted_cell_temperature",
@@ -78,6 +83,7 @@ class Sun:
         dni_extra_w_m2: Any,
         sunlit_fraction: Any,
         solar_time_h: Any,
+        pressure_pa: Any,
     ) -> Self: ...
     def __len__(self) -> int: ...
     @property
@@ -112,22 +118,67 @@ class Losses:
     def total_percent(self) -> float: ...
 
 @final
-class Array:
-    """One PV array: a plane of modules with its DC rating at STC, W."""
+class Tracker:
+    """A single-axis tracker: long rows that turn about one axis to follow the sun (pvlib's
+    `singleaxis`): axis tilt, azimuth of the axis' lower end, largest rotation to either side,
+    degrees. `backtracking` is `(gcr, cross_axis_tilt_deg)`: the rows turn back while the sun
+    is low, so that none shades the next."""
 
     def __new__(
         cls,
-        surface: Surface,
+        axis_tilt_deg: float = 0.0,
+        axis_azimuth_deg: float = 180.0,
+        max_angle_deg: float = 60.0,
+        *,
+        backtracking: tuple[float, float] | None = None,
+    ) -> Self: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[Any, ...], dict[str, Any]]: ...
+    @property
+    def axis_tilt_deg(self) -> float: ...
+    @property
+    def axis_azimuth_deg(self) -> float: ...
+    @property
+    def max_angle_deg(self) -> float: ...
+    @property
+    def backtracking(self) -> tuple[float, float] | None: ...
+
+@final
+class Rows:
+    """Long parallel rows on level ground: module length across the row, spacing, and height
+    of the row's centre, m."""
+
+    def __new__(cls, width_m: float, pitch_m: float, height_m: float) -> Self: ...
+    @property
+    def width_m(self) -> float: ...
+    @property
+    def pitch_m(self) -> float: ...
+    @property
+    def height_m(self) -> float: ...
+    @property
+    def gcr(self) -> float: ...
+
+@final
+class Array:
+    """One PV array: modules on a `Surface` or a `Tracker`, with their DC rating at STC, W.
+    `bifacial` is `(rows, bifaciality)` for modules that also convert the light on their
+    back."""
+
+    def __new__(
+        cls,
+        mount: Surface | Tracker,
         p_dc0_w: float,
         *,
         gamma_pdc: float | None = None,
         losses: Losses | None = None,
         albedo: float | None = None,
         faiman: tuple[float, float] | None = None,
+        bifacial: tuple[Rows, float] | None = None,
     ) -> Self: ...
     def __getnewargs_ex__(self) -> tuple[tuple[Any, ...], dict[str, Any]]: ...
     @property
-    def surface(self) -> Surface: ...
+    def mount(self) -> Surface | Tracker: ...
+    @property
+    def bifacial(self) -> tuple[Rows, float] | None: ...
     @property
     def p_dc0_w(self) -> float: ...
     @property
@@ -199,8 +250,6 @@ class System:
         grade_name: str,
         dni: Any | None = None,
         dhi: Any | None = None,
-        ghi_clear: Any | None = None,
-        resolution_name: str | None = None,
     ) -> bytearray: ...
     def breakdown(
         self,
@@ -211,8 +260,6 @@ class System:
         grade_name: str,
         dni: Any | None = None,
         dhi: Any | None = None,
-        ghi_clear: Any | None = None,
-        resolution_name: str | None = None,
     ) -> tuple[dict[str, bytearray], str]: ...
     def fit(
         self,
@@ -225,14 +272,12 @@ class System:
         azimuth_deg: tuple[float, float],
         dni: Any | None = None,
         dhi: Any | None = None,
-        ghi_clear: Any | None = None,
-        resolution_name: str | None = None,
     ) -> Fit: ...
 
 @final
 class PowerCurve:
     """A turbine's power curve: (wind speed m/s, power W) points, linear between them, 0
-    below cut-in and from cut-out."""
+    below cut-in and above cut-out."""
 
     def __new__(
         cls,
@@ -243,6 +288,8 @@ class PowerCurve:
         cut_out_m_s: float,
     ) -> Self: ...
     def __getnewargs_ex__(self) -> tuple[tuple[Any, ...], dict[str, Any]]: ...
+    @staticmethod
+    def synthetic(rated_w: float, rotor_diameter_m: float, cut_out_m_s: float) -> PowerCurve: ...
     def power(
         self, wind_m_s: Sequence[float] | Any, density_kg_m3: Sequence[float] | Any | None = None
     ) -> bytearray: ...
@@ -275,7 +322,7 @@ def sun_from_angles(
 ) -> Sun: ...
 def of_time(name: str, times_ns: Any, longitude_deg: float = 0.0) -> bytearray: ...
 def weighted_cell_temperature(poa_w_m2: Any, t_cell_c: Any) -> float: ...
-def incidence_deg(sun: Sun, surface: Surface) -> bytearray: ...
+def incidence_deg(sun: Sun, mount: Surface | Tracker) -> bytearray: ...
 def clear_sky_ineichen(sun: Sun, linke_turbidity: Any) -> list[bytearray]: ...
 def clear_sky_haurwitz(sun: Sun) -> bytearray: ...
 def clear_sky_rest2(
@@ -289,10 +336,21 @@ def clear_sky_rest2(
     no2_atm_cm: Any,
 ) -> list[bytearray]: ...
 def erbs(ghi: Any, sun: Sun) -> list[bytearray]: ...
+def dirint(ghi: Any, sun: Sun, neighbours: bool) -> list[bytearray]: ...
 def engerer2(ghi: Any, ghi_clear: Any, sun: Sun, resolution_name: str) -> list[bytearray]: ...
 def yang4(ghi: Any, ghi_clear: Any, sun: Sun, mid_hour: Sun | None = None) -> list[bytearray]: ...
+def track(tracker: Tracker, sun: Sun) -> list[bytearray]: ...
+def infinite_sheds(
+    ghi: Any,
+    dni: Any,
+    dhi: Any,
+    sun: Sun,
+    mount: Surface | Tracker,
+    rows: Rows,
+    albedo: Any,
+) -> tuple[list[bytearray], list[bytearray], list[bytearray]]: ...
 def transpose(
-    model: str, ghi: Any, dni: Any, dhi: Any, sun: Sun, surface: Surface, albedo: Any
+    model: str, ghi: Any, dni: Any, dhi: Any, sun: Sun, mount: Surface | Tracker, albedo: Any
 ) -> list[bytearray]: ...
 def quality_check(ghi: Any, dni: Any, dhi: Any, sun: Sun) -> list[bytearray]: ...
 def detect_clear_sky(
@@ -306,6 +364,6 @@ def performance_ratio_corrected(
     t_cell_c: Any,
     p_dc0_w: float,
     gamma_pdc: float,
-    t_ref_c: float | None = None,
+    t_ref_c: float,
 ) -> float: ...
 def elementwise(name: str, args: list[Any]) -> bytearray: ...

@@ -1,6 +1,6 @@
 # `cargo deny check`: licences, advisories, bans and sources.
 #
-# The default build has no dependencies. `libm`, `jiff`, `time` and `chrono` are optional;
+# The default build has no dependencies. `libm`, `jiff` and `time` are optional;
 # `all-features` makes this check cover them.
 
 [graph]
@@ -14,8 +14,6 @@ yanked = "deny"
 version = 2
 allow = ["Apache-2.0", "MIT"]
 confidence-threshold = 0.9
-# Dev-only: the identifier tables in proc-macro2 (via bilarem -> jiff-static).
-exceptions = [{ crate = "unicode-ident", allow = ["Unicode-3.0"] }]
 
 [bans]
 multiple-versions = "warn"

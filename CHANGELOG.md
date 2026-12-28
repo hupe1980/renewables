@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.5.0 (2026-12-28)
+
+### Changed
+
+- **The forecast grade splits GHI with DIRINT**, not Erbs: its numbers change wherever only
+  GHI is given. Hourly at ten German weather stations the RMSE falls from 25 to 21 % for the
+  beam, from 7.1 to 5.7 % on an east roof and from 7.9 to 6.2 % on a west roof. The
+  settlement grade is unchanged.
+- `System::fit` treats a full circle of azimuths as a circle and searches every azimuth for a
+  nearly flat roof. A roof facing 355° or tilted by 3° came out wrong before.
+- `sun::SunPosition` has a `pressure_pa` field: the site's air pressure, for the airmass.
+- Python: `performance_ratio_corrected` requires `t_ref_c`. Its default cancelled the
+  correction.
+- `pv::Array::new` takes a `Surface` or a `Tracker`; `Array::mount` replaces `Array::surface`.
+  The plane in use is `ArrayBreakdown::surface`. Python: `Array.mount`, and `transpose` and
+  `incidence_deg` take a tracker too.
+- References re-pinned to pvlib 0.16.2 and OpenOA 3.3.1; no value changed.
+
+### Added
+
+- `pv::Tracker`: single-axis trackers with backtracking, as pvlib's `singleaxis`. Python also:
+  `pv.track`.
+- `pv::Rows`, `Array::with_bifacial`, `pv::infinite_sheds`: the light on the back of bifacial
+  modules, as pvlib's `infinite_sheds`; `ArrayBreakdown::back_w_m2`.
+- `wind::PowerCurve::synthetic`: a curve from rated power and rotor diameter, as RESKit's. For
+  forecasts: 2.6 % off in yearly energy on average against 34 published curves.
+- `Error::Unsupported`: `System::fit` refuses trackers and bifacial modules.
+- `irradiance::dirint` and `irradiance::stability_index`; `Weather::with_stability` hands the
+  hours before and after to the forecast grade. Python: `irradiance.dirint`, and
+  `System.ac_power` reads the neighbours from the series.
+- A year of measured irradiance (DWD, Potsdam) in the tests, and `just validate`, which
+  compares the splits at ten stations and the synthetic curves with NREL's.
+- `CITATION.cff`.
+
+### Removed
+
+- `Weather::with_clear_sky`, `Decomposition::Engerer2`, and `ghi_clear` and `resolution` of the
+  Python `System`: with a typical clear sky Engerer2 was no better than Erbs on a south roof.
+  `irradiance::engerer2` stays; give its result to `Weather::from_components`.
+
 ## 0.4.0 (2026-12-05)
 
 ### Added

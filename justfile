@@ -86,9 +86,15 @@ workflows:
 
 # Regenerate the reference fixtures and the SPA tables (needs uv), and check they are unchanged.
 oracle:
-    for s in spa_tables solar_position irradiance pv system p2 wind separation_qc measured_data; do uv run -q tools/oracle/$s.py; done
-    git diff --exit-code -- src/sun/spa_tables.rs
+    for s in spa_tables dirint solar_position irradiance pv system tracking p2 wind synthetic_curve separation_qc measured_data; do uv run -q tools/oracle/$s.py; done
+    git diff --exit-code -- src/sun/spa_tables.rs src/dirint_table.rs src/synthetic_curve_table.rs
     python3 tools/oracle/unchanged.py
+
+# The splits of GHI against ten measured German stations, and the synthetic wind curves against
+# published ones (downloads about 17 MB once). uv would otherwise reuse an older build.
+validate:
+    uv run -q --reinstall-package renewables tools/validation/dwd_split.py
+    uv run -q tools/validation/synthetic_curves.py
 
 # The migration report for ems-forecast.
 migration:

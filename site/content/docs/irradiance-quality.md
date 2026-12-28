@@ -1,21 +1,59 @@
 +++
 title = "Decomposition, REST2 and quality control"
-description = "Split GHI into beam and diffuse with Engerer2 or YANG4, compute the clear sky with REST2 from aerosols and water vapour, and check measured GHI, DNI and DHI against the BSRN limits."
+description = "Split GHI into beam and diffuse with DIRINT, Engerer2 or YANG4, compute the REST2 clear sky, and check measured irradiance against the BSRN limits."
 weight = 36
 +++
 
 Most data gives you only **GHI**, the light on a flat sensor. A tilted roof needs to know
 how much of it came straight from the sun (DNI) and how much from the sky (DHI). That split
-is called decomposition. It is the largest source of error in a GHI-only chain.
+is called decomposition. It is the largest source of error in a GHI-only chain;
+[Accuracy](@/docs/accuracy.md) has the numbers.
 
 Measured irradiance has another problem. Sensors fail in quiet ways: a pyranometer dome
 ices over, a tracker stops, a logger swaps two columns. If a measurement feeds a
 lost-energy claim or trains a model, check it first.
 
-## Engerer2: a better split when you know the clear sky
+## DIRINT: the forecast grade
 
 `irradiance::erbs` reads one number, the clearness index (GHI over the light at the top of
-the atmosphere). `irradiance::engerer2` reads five:
+the atmosphere). `irradiance::dirint` (Perez et al. 1992) also reads the sun's height, the air
+pressure and how steady the sky is. A GHI that jumps from one hour to the next means broken
+clouds, and broken clouds let less beam through than a thin, even veil with the same GHI.
+
+The forecast grade uses it for every GHI-only weather. Give it the values before and after:
+
+```rust,hide_lines=1 2 3 4 5 17 18
+# use renewables::{Site, Surface, UtcTime, irradiance, pv, sun};
+# let site = Site::new(52.52, 13.40, 34.0)?;
+# let plant = pv::System::new([pv::Array::new(Surface::new(30.0, 90.0)?, 10_000.0)?], pv::Inverter::pvwatts(8_000.0, 0.96)?);
+# let start = UtcTime::from_ymd_hms(2026, 6, 21, 8, 0, 0)?.unix_seconds();
+# let hour = |k: i64| sun::position_during(site, UtcTime::from_unix(start + 3600 * k), UtcTime::from_unix(start + 3600 * (k + 1)));
+// Three hourly means of a forecast, each with its sun.
+let (before, now, after) = ((420.0, hour(0)), (610.0, hour(1)), (450.0, hour(2)));
+
+let stability = irradiance::stability_index(now, Some(before), Some(after));
+let weather = pv::Weather::from_ghi(now.0, 22.0, 2.0).with_stability(stability);
+let b = plant.breakdown(now.1, weather, pv::Grade::Forecast);
+assert_eq!(b.decomposition, pv::Decomposition::Dirint);
+
+// The same split on its own.
+let c = irradiance::dirint(now.0, now.1, stability);
+assert_eq!(c.dni, b.components.dni);
+# assert!(b.ac_w > 0.0);
+# Ok::<(), renewables::Error>(())
+```
+
+Neighbours are the values one step away, at most about 1.5 hours; pass `None` for one that is
+missing. Without any, DIRINT still beats Erbs on east and west roofs, but not on a south roof
+in winter. In Python the neighbours come from the series itself.
+
+`Grade::Settlement` keeps Erbs and ignores the stability. DIRINT's fourth input, the dew
+point, is not offered: weather services rarely deliver it with the irradiance, and pvlib
+defines the model without it.
+
+## Engerer2: when you know the clear sky
+
+`irradiance::engerer2` needs the site's clear-sky GHI. It reads five numbers:
 
 - the clearness index;
 - how far the sky is from clear (the clear-sky GHI minus the measured one);
@@ -56,26 +94,10 @@ belong to the middle of the sunlit part of the interval.
 
 ### Into the plant
 
-Give the weather its clear sky and the forecast grade splits with Engerer2:
-
-```rust,hide_lines=1 2 3 4 5 10 11
-# use renewables::irradiance::{self, Resolution};
-# use renewables::{Site, Surface, UtcTime, pv, sun};
-# let site = Site::new(52.52, 13.40, 34.0)?;
-# let s = sun::position(site, UtcTime::from_ymd_hms(2026, 6, 21, 11, 0, 0)?);
-# let plant = pv::System::new([pv::Array::new(Surface::new(35.0, 180.0)?, 10_000.0)?], pv::Inverter::pvwatts(8_000.0, 0.96)?);
-let clear = irradiance::clear_sky_ineichen(s, site, 3.0).ghi;
-let weather = pv::Weather::from_ghi(610.0, 22.0, 2.0).with_clear_sky(clear, Resolution::Hourly);
-let b = plant.breakdown(s, weather, pv::Grade::Forecast);
-assert_eq!(b.decomposition, pv::Decomposition::Engerer2(Resolution::Hourly));
-# assert!(b.ac_w > 0.0);
-# Ok::<(), renewables::Error>(())
-```
-
-`Grade::Settlement` ignores the clear sky and keeps Erbs, so a counterparty can still
-reproduce it with pvlib. Without a clear sky both grades use Erbs, which needs nothing but
-GHI. For an interval mean from `sun::position_during`, give the clear-sky mean over the
-same interval.
+Give the plant the components: `pv::Weather::from_components(c, t_air_c, wind_m_s)`. The
+clear sky decides the result. With Haurwitz, which knows neither altitude nor haze, Engerer2
+was 8 to 17 % worse than Erbs on a south roof at nine of ten German stations. Use the
+provider's clear-sky field, REST2, or Ineichen with the site's Linke turbidity.
 
 ### Details
 
@@ -126,9 +148,9 @@ for Engerer2.
 
 `clear_sky_ineichen` describes the atmosphere with one number. `irradiance::clear_sky_rest2`
 (Gueymard 2008) reads what makes the sky clear or hazy, in two spectral bands: aerosols
-(Ångström α and β), water vapour, ozone, NO₂, pressure and the ground's albedo. It ranks
-among the most accurate clear-sky models worldwide (Sun et al. 2019, 2021), when the inputs
-are good.
+(Ångström α and β), water vapour, ozone, NO₂, pressure and the ground's albedo. It ranked
+near the top of 75 and 95 clear-sky models compared worldwide (Sun et al. 2019, 2021), when
+the inputs are good.
 
 ```rust,hide_lines=1 2 3 4 17 18
 # use renewables::irradiance::{self, Rest2Atmosphere};
@@ -163,7 +185,7 @@ Where the inputs come from:
 Values outside REST2's ranges are clipped, as bsrn does. REST2 uses the geometric zenith
 and the sun's `dni_extra_w_m2`; it is 0 while the sun's centre is below the horizon. A
 negative component, possible only in an implausible atmosphere, is NaN. The clear sky feeds
-Engerer2, YANG4 and `pv::Weather::with_clear_sky` like any other.
+Engerer2 and YANG4 like any other.
 
 ## Quality control
 
@@ -214,7 +236,8 @@ see [Measured data](@/docs/measured-data.md).
 
 ## Verification
 
-Engerer2, YANG4, REST2, the solar time and every quality flag are checked against
+DIRINT is checked against pvlib on all 252 conditions of its table (282 rows, 1e-11
+relative). Engerer2, YANG4, REST2, the solar time and every quality flag are checked against
 [bsrn](https://github.com/dazhiyang/bsrn) 0.2.1 on 16,024 rows: Engerer2 at all six
 resolutions at four sites on four days; YANG4 on one-minute days at three sites with
 clouds, cloud enhancement and gaps (6e-13 W/m²); REST2 for seven atmospheres, clipped
@@ -224,6 +247,7 @@ quality tests 0.01 W/m² either side of every limit. See
 
 ## References
 
+- R. Perez, P. Ineichen, E. Maxwell, R. Seals, A. Zelenka (1992), *Dynamic global-to-direct irradiance conversion models*, ASHRAE Transactions 98(1), 354–369.
 - J. M. Bright, N. A. Engerer (2019), *Engerer2: Global re-parameterisation, update, and validation of an irradiance separation model at different temporal resolutions*, Journal of Renewable and Sustainable Energy 11(3), 033701.
 - N. A. Engerer (2015), *Minute resolution estimates of the diffuse fraction of global irradiance for southeastern Australia*, Solar Energy 116, 215–237.
 - D. Yang (2021), *Temporal-resolution cascade model for separation of 1-min beam and diffuse irradiance*, Journal of Renewable and Sustainable Energy 13(5), 056101.

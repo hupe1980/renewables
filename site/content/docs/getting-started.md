@@ -1,6 +1,6 @@
 +++
 title = "Getting started"
-description = "Add renewables, model a roof, read the breakdown and run an hourly series."
+description = "Compute the AC power of a PV roof in Rust: add renewables, model the plant, read the breakdown and run an hourly forecast."
 weight = 10
 +++
 
@@ -12,13 +12,14 @@ The default build has no dependencies. For a microcontroller, take float math fr
 `libm` instead of the standard library:
 
 ```toml
-renewables = { version = "0.4", default-features = false, features = ["libm"] }
+renewables = { version = "0.5", default-features = false, features = ["libm"] }
 ```
 
 ## A roof
 
 A plant is one or more arrays (each a plane with its DC rating) behind one inverter,
-optionally with an export limit and a horizon. The physics never fails; only the
+optionally with an export limit and a horizon. Arrays can also stand on
+[trackers or be bifacial](@/docs/trackers.md). The physics never fails; only the
 constructors do, and their error names the value and the allowed range.
 
 ```rust,hide_lines=11 12
@@ -37,13 +38,11 @@ let p = plant.ac_power(sun::position(site, t), pv::Weather::from_ghi(850.0, 24.0
 ```
 
 `Grade` is required. `Settlement` (Erbs, Perez, the physical IAM) is frozen within a major
-version, so a counterparty can reproduce it with pvlib; `Forecast` is the most accurate
-set for the input and may improve in a minor version.
+version, so a counterparty can reproduce it with pvlib; `Forecast` splits GHI with DIRINT, which
+[measured best](@/docs/accuracy.md), and may improve in a minor version.
 
 For a Redispatch lost-energy claim, hand the settlement grade's module-plane irradiance
-to [bilarem](https://docs.rs/bilarem) in kW/m²:
-`bilarem::input::kw_per_m2(roof.poa.total() / 1000.0)?` (to 0.1 W/m², half away from
-zero).
+(`poa.total()`, divided by 1,000 for kW/m²) to [bilarem](https://docs.rs/bilarem).
 
 ## East and west, a horizon
 
@@ -124,8 +123,8 @@ let day: Vec<f64> = ghi_hourly.iter().enumerate().map(|(h, &ghi)| {
 # Ok::<(), renewables::Error>(())
 ```
 
-One evaluation of a two-array plant, sun position included, takes about 1.4 µs (3 µs with
-the interval sun): a year of quarter hours in 50 to 110 ms.
+One evaluation of a two-array plant, sun position included, takes about 1.2 µs (3.3 µs with
+the interval sun): a year of quarter hours in 40 to 120 ms.
 
 ## Each step alone
 

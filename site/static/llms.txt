@@ -1,0 +1,25 @@
+# renewables
+
+> Rust crate and Python package that compute the power of PV plants and wind turbines from weather data. Every model is checked against a reference implementation (pvlib, bsrn, pvanalytics, windpowerlib, OpenOA, RESKit). No I/O, no_std, no dependencies. MIT or Apache-2.0.
+
+Install: `cargo add renewables` or `pip install renewables`. Azimuth is degrees from north, clockwise; power is in W; time is UTC. At night every power is exactly 0; NaN in gives NaN out.
+
+## Guides
+
+- [Getting started](https://hupe1980.github.io/renewables/docs/getting-started/): a roof, a breakdown, an hourly series in Rust
+- [Python](https://hupe1980.github.io/renewables/docs/python/): the same models over numpy arrays and pandas
+- [Coming from pvlib](https://hupe1980.github.io/renewables/docs/pvlib/): the function for each pvlib function
+- [From Open-Meteo](https://hupe1980.github.io/renewables/docs/open-meteo/): forecast fields, units, intervals
+- [Trackers and bifacial modules](https://hupe1980.github.io/renewables/docs/trackers/): single-axis tracking, backtracking, rear irradiance
+- [Wind power curves](https://hupe1980.github.io/renewables/docs/wind/): published, density-corrected and synthetic curves, hub height
+- [Measured data](https://hupe1980.github.io/renewables/docs/measured-data/): clear-sky detection, orientation fit, performance ratio
+- [Decomposition, REST2 and quality control](https://hupe1980.github.io/renewables/docs/irradiance-quality/): DIRINT, Engerer2, YANG4, BSRN limits
+
+## Reference
+
+- [How it works](https://hupe1980.github.io/renewables/docs/how-it-works/): the equations of the PV chain
+- [Accuracy](https://hupe1980.github.io/renewables/docs/accuracy/): error against ten German weather stations
+- [Conventions](https://hupe1980.github.io/renewables/docs/conventions/): units, night and NaN policy, refusals
+- [Verification](https://hupe1980.github.io/renewables/docs/verification/): fixtures, tolerances, differences from the references
+- [Status](https://hupe1980.github.io/renewables/docs/status/): every model with its reference
+- [Rust API](https://docs.rs/renewables)

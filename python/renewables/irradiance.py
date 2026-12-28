@@ -21,6 +21,7 @@ __all__ = [
     "clear_sky_haurwitz",
     "clear_sky_ineichen",
     "clear_sky_rest2",
+    "dirint",
     "engerer2",
     "erbs",
     "transpose",
@@ -122,12 +123,23 @@ def erbs(ghi: npt.ArrayLike, sun: SolarPosition) -> Components:
     return _components(_native.erbs(floats(ghi, "ghi", len(sun)), sun._native), sun)
 
 
+def dirint(ghi: npt.ArrayLike, sun: SolarPosition, *, neighbours: bool = True) -> Components:
+    """DIRINT decomposition of GHI (pvlib's `dirint` without a dew point).
+
+    With `neighbours`, the samples right before and after each one tell how steady the sky
+    is, when they are at most 1.5 hours away: pass a series in time order. Ten German
+    stations, hourly: the beam's RMSE is 21 % with neighbours, 23 % without, 25 % for `erbs`.
+    """
+    g = floats(ghi, "ghi", len(sun))
+    return _components(_native.dirint(g, sun._native, neighbours), sun)
+
+
 def engerer2(
     ghi: npt.ArrayLike,
     ghi_clear: npt.ArrayLike,
     sun: SolarPosition,
     *,
-    resolution: Resolution = "1min",
+    resolution: Resolution,
 ) -> Components:
     """Engerer2 decomposition with Bright and Engerer's coefficients for the data's resolution."""
     n = len(sun)
@@ -142,7 +154,7 @@ def yang4(
     *,
     mid_hour: SolarPosition | None = None,
 ) -> Components:
-    """YANG4 decomposition of one-minute GHI (Yang 2021), the most accurate published.
+    """YANG4 decomposition of one-minute GHI (Yang 2021).
 
     The hourly Engerer2 input is computed from the same series: by the hour (h − 1, h], with
     the sun at mid-hour, as bsrn's `yang4_separation`. `sun` must be at instants. The
@@ -158,18 +170,19 @@ def yang4(
 def transpose(
     components: Components,
     sun: SolarPosition,
-    surface: _native.Surface,
+    mount: _native.Surface | _native.Tracker,
     *,
     model: Literal["perez", "hay_davies", "hdkr", "isotropic"] = "perez",
     albedo: npt.ArrayLike = 0.25,
 ) -> PlaneOfArray:
-    """Irradiance on a plane from GHI, DNI and DHI (pvlib's `get_total_irradiance`)."""
+    """Irradiance on a plane, or on a tracker as it turns, from GHI, DNI and DHI (pvlib's
+    `get_total_irradiance`)."""
     n = len(sun)
     g = floats(components.ghi, "ghi", n)
     d = floats(components.dni, "dni", n)
     h = floats(components.dhi, "dhi", n)
     a = floats(albedo, "albedo", n)
     beam, circumsolar, sky, ground = (
-        out(c) for c in _native.transpose(model, g, d, h, sun._native, surface, a)
+        out(c) for c in _native.transpose(model, g, d, h, sun._native, mount, a)
     )
     return PlaneOfArray(beam, circumsolar, sky, ground, sun.times)

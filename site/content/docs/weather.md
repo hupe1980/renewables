@@ -1,6 +1,6 @@
 +++
 title = "Weather input"
-description = "Which time to give the sun for hourly means, and how forecast fields map to the inputs."
+description = "Map weather forecasts to a PV model: hourly means against instants, and the fields of Open-Meteo and DWD ICON."
 weight = 30
 +++
 
@@ -23,7 +23,7 @@ documented in December 2026. Open-Meteo has [its own guide](@/docs/open-meteo.md
 | Field | Meaning | Input |
 |---|---|---|
 | Open-Meteo `shortwave_radiation` | GHI, mean over the **preceding** hour (or 15 min with `minutely_15`) | `Weather::from_ghi`, `sun::position_during(site, t − step, t)` |
-| Open-Meteo `direct_normal_irradiance`, `diffuse_radiation` | DNI and DHI, same interval | `Weather::from_components` (skips Erbs) |
+| Open-Meteo `direct_normal_irradiance`, `diffuse_radiation` | DNI and DHI, same interval | `Weather::from_components` (skips the decomposition) |
 | DWD ICON `ASWDIR_S` + `ASWDIFD_S` | direct and diffuse on the horizontal, **mean since the run start** | the interval mean from steps at `t₁`, `t₂` hours: `(t₂·A₂ − t₁·A₁) / (t₂ − t₁)`; GHI = direct + diffuse, DHI = diffuse; give `Weather::from_ghi` the GHI, or derive DNI = direct / cos z with the interval sun |
 
 Wind at 10 m is faster than at the module; Faiman's coefficients were fitted with wind

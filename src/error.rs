@@ -53,6 +53,11 @@ pub enum Error {
         /// The length given.
         found: usize,
     },
+    /// Something this function has no model for, for example a fit of a tracker.
+    Unsupported {
+        /// What was given.
+        what: &'static str,
+    },
 }
 
 impl fmt::Display for Error {
@@ -72,6 +77,7 @@ impl fmt::Display for Error {
             Self::LengthMismatch { what, expected, found } => {
                 write!(f, "{what} has {found} values, the measured series {expected}")
             }
+            Self::Unsupported { what } => write!(f, "{what} is not supported"),
         }
     }
 }

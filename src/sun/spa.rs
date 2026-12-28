@@ -1,5 +1,5 @@
 //! NREL's Solar Position Algorithm, ported step by step from `pvlib.spa.solar_position_numpy`
-//! (pvlib 0.16.1), which follows Reda and Andreas (2008). Each function keeps pvlib's name.
+//! (pvlib 0.16.2), which follows Reda and Andreas (2008). Each function keeps pvlib's name.
 
 use super::spa_tables::{B0, B1, L0, L1, L2, L3, L4, L5, NUTATION_ABCD, NUTATION_Y, R0, R1, R2, R3, R4};
 use crate::math::{asin, atan, atan2, cos, deg, powi, pymod, rad, sin, tan};

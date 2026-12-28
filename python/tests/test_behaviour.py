@@ -76,32 +76,68 @@ def test_results_become_frames_indexed_by_utc_time() -> None:
     ]
     b = east_west().breakdown(sun, ghi=c.ghi, t_air_c=20.0, wind_m_s=2.0)
     assert {"poa_total_0", "poa_total_1", "clipped_w", "curtailed_w"} <= set(b.columns)
-    assert b.decomposition == "erbs"
+    assert b.decomposition == "dirint"
     assert b.to_pandas().shape == (24, len(b.columns))
 
 
-def test_the_weather_chooses_the_decomposition() -> None:
+def test_the_weather_and_the_grade_choose_the_decomposition() -> None:
     sun = rn.sun.position(BERLIN, DAY)
     c = irradiance.clear_sky_ineichen(sun, 3.0)
     plant = east_west()
-    clear = plant.breakdown(
-        sun, ghi=c.ghi, ghi_clear=c.ghi, resolution="1h", t_air_c=20.0, wind_m_s=2.0
-    )
+    split = plant.breakdown(sun, ghi=c.ghi, t_air_c=20.0, wind_m_s=2.0)
     given = plant.breakdown(sun, ghi=c.ghi, dni=c.dni, dhi=c.dhi, t_air_c=20.0, wind_m_s=2.0)
-    settled = plant.breakdown(
-        sun,
-        ghi=c.ghi,
-        ghi_clear=c.ghi,
-        resolution="1h",
-        t_air_c=20.0,
-        wind_m_s=2.0,
-        grade="settlement",
-    )
-    assert (clear.decomposition, given.decomposition, settled.decomposition) == (
-        "engerer2",
+    settled = plant.breakdown(sun, ghi=c.ghi, t_air_c=20.0, wind_m_s=2.0, grade="settlement")
+    assert (split.decomposition, given.decomposition, settled.decomposition) == (
+        "dirint",
         "given",
         "erbs",
     )
+    np.testing.assert_array_equal(split["dni"], irradiance.dirint(c.ghi, sun).dni)
+    np.testing.assert_array_equal(settled["dni"], irradiance.erbs(c.ghi, sun).dni)
+
+
+def test_dirint_reads_only_near_neighbours() -> None:
+    times = pd.date_range("2026-06-21 08:00", periods=5, freq="1h", tz="UTC")
+    ghi = np.array([300.0, 700.0, 250.0, np.nan, 800.0])
+    weather = {"t_air_c": 20.0, "wind_m_s": 2.0}
+    plant = east_west()
+
+    def dni(index: pd.DatetimeIndex, values: np.ndarray, neighbours: bool = True) -> np.ndarray:
+        sun = rn.sun.position(BERLIN, index)
+        got = irradiance.dirint(values, sun, neighbours=neighbours).dni
+        if neighbours:
+            np.testing.assert_array_equal(plant.breakdown(sun, ghi=values, **weather)["dni"], got)
+        return got
+
+    series, alone = dni(times, ghi), dni(times, ghi, neighbours=False)
+    assert (series[:3] != alone[:3]).all()
+    # The value after the gap has no neighbour, the one before it only the earlier one.
+    assert np.isnan(series[3]) and series[4] == alone[4]
+    assert series[2] == dni(times[1:3], ghi[1:3])[1]
+    # Three hours apart, or in reverse order, no sample is a neighbour.
+    apart = pd.date_range("2026-06-21 06:00", periods=5, freq="3h", tz="UTC")
+    np.testing.assert_array_equal(dni(apart, ghi), dni(apart, ghi, neighbours=False))
+    np.testing.assert_array_equal(dni(times[::-1], ghi), dni(times[::-1], ghi, neighbours=False))
+
+
+def test_no_default_hides_a_decision() -> None:
+    sun = rn.sun.position(BERLIN, DAY)
+    with pytest.raises(TypeError, match="resolution"):
+        irradiance.engerer2(0.0, 0.0, sun)  # type: ignore[call-arg]
+    with pytest.raises(TypeError, match="t_ref_c"):
+        pv.performance_ratio_corrected(1.0, 1.0, 25.0, 1_000, -0.004)  # type: ignore[call-arg]
+
+
+def test_the_fit_finds_a_roof_facing_almost_north() -> None:
+    times = pd.date_range("2026-01-01", periods=1_752, freq="5h", tz="UTC")
+    sun = rn.sun.position(BERLIN, times)
+    c = irradiance.clear_sky_ineichen(sun, 3.0)
+    weather = {"ghi": c.ghi, "dni": c.dni, "dhi": c.dhi, "t_air_c": 12.0, "wind_m_s": 3.0}
+    inverter = pv.Inverter(8_000)
+    truth = pv.System(pv.Array(rn.Surface(30, 355), 9_000), inverter).ac_power(sun, **weather)
+    fit = pv.System(pv.Array(rn.Surface(10, 180), 1_000), inverter).fit(sun, ac_w=truth, **weather)
+    assert fit.surface.azimuth_deg == pytest.approx(355, abs=0.2)
+    assert fit.surface.tilt_deg == pytest.approx(30, abs=0.2)
 
 
 def test_refusals_name_the_value() -> None:
@@ -190,6 +226,40 @@ def test_version_and_reprs() -> None:
     assert pv.Losses().total_percent == pytest.approx(14.08, abs=0.01)
 
 
+def test_a_tracker_and_a_back_side_reach_the_plant() -> None:
+    sun = rn.sun.position(BERLIN, DAY)
+    rows, tracker = pv.Rows(2, 5, 1.5), pv.Tracker()
+    array = pv.Array(tracker, 10_000, bifacial=(rows, 0.7))
+    assert array.mount == tracker and array.bifacial == (rows, 0.7)
+    assert pv.Array(rn.Surface(30, 90), 1).mount == rn.Surface(30, 90)
+    plant = pv.System([array, pv.Array(rn.Surface(30, 180), 10_000)], pv.Inverter(20_000))
+    b = plant.breakdown(sun, ghi=400.0, t_air_c=20.0, wind_m_s=2.0)
+
+    at = pv.track(tracker, sun)
+    np.testing.assert_array_equal(b["surface_tilt_0"], at.tilt_deg)
+    assert (b["surface_tilt_1"] == 30).all() and (b["back_w_m2_1"] == 0).all()
+    assert (b["back_w_m2_0"][sun.is_up] > 0).all()
+    np.testing.assert_array_equal(at.rotation_deg[~sun.is_up], 0)
+    assert list(at.to_pandas().columns) == ["rotation_deg", "tilt_deg", "azimuth_deg"]
+
+    # The light on a tracker, without a loop over its positions.
+    sky = irradiance.Components(b["ghi"], b["dni"], b["dhi"])
+    np.testing.assert_array_equal(irradiance.transpose(sky, sun, tracker).total, b["poa_total_0"])
+    assert (rn.sun.incidence_deg(sun, tracker)[sun.is_up] < 90).all()
+    assert pv.infinite_sheds(sky, sun, tracker, rows).back.total[12] > 0
+
+    with pytest.raises(rn.Error, match="tracker"):
+        pv.System(pv.Array(tracker, 1), pv.Inverter(1)).fit(
+            sun, ac_w=1.0, ghi=1.0, t_air_c=20.0, wind_m_s=2.0
+        )
+    with pytest.raises(rn.Error, match="bifaciality"):
+        pv.Array(tracker, 1, bifacial=(rows, 70))
+    with pytest.raises(rn.Error, match=r"specific power .* \[100, 1000\]"):
+        wind.PowerCurve.synthetic(3_050, 101)
+    with pytest.raises(TypeError):
+        pv.Array("roof", 1)  # type: ignore[arg-type]
+
+
 def test_every_value_pickles_and_comes_back_equal() -> None:
     sun = rn.sun.position(BERLIN, DAY, interval="1h")
     curve = wind.PowerCurve([3, 8, 13, 25], [0, 1.6e6, 4.2e6, 4.2e6], cut_in_m_s=3, cut_out_m_s=25)
@@ -202,6 +272,10 @@ def test_every_value_pickles_and_comes_back_equal() -> None:
     )
     values: list[object] = [BERLIN, rn.Surface(30, 90), pv.Losses(), plant.arrays[0], plant]
     values += [plant.inverter, plant.horizon, curve, fit, sun]
+    rows, tracker = pv.Rows(2, 5, 1.5), pv.Tracker(5, 190, 55, backtracking=(0.4, -3))
+    tracked = pv.Array(tracker, 4_200, albedo=0.3, bifacial=(rows, 0.7))
+    values += [rows, tracker, tracked, pv.System([tracked, plant.arrays[0]], plant.inverter)]
+    values += [pv.Tracker(), wind.PowerCurve.synthetic(3.05e6, 101)]
     for value in values:
         back = pickle.loads(pickle.dumps(value))
         assert type(back) is type(value) and back == value, value

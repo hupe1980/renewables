@@ -1,19 +1,24 @@
-//! Photovoltaics: cell temperature, PVWatts DC power, losses and inverter, the [`System`]
-//! chain that runs them for one plant, and the performance ratio of a measured plant.
+//! Photovoltaics: trackers, the back of bifacial modules, cell temperature, PVWatts DC power,
+//! losses and inverter, the [`System`] chain that runs them for one plant, and the performance
+//! ratio of a measured plant.
 
 mod fit;
 mod horizon;
 pub mod iam;
 mod performance;
+mod rows;
 mod system;
 pub mod temperature;
+mod tracker;
 
 pub use fit::{Fit, Observation};
 pub use horizon::Horizon;
 pub use performance::{
     Measurement, performance_ratio, performance_ratio_corrected, weighted_cell_temperature,
 };
+pub use rows::{Rows, Sheds, infinite_sheds};
 pub use system::{Array, ArrayBreakdown, Breakdown, Decomposition, Grade, Inverter, System, Weather};
+pub use tracker::{Mount, Tracker};
 
 use crate::math::{maximum, minimum, powi};
 

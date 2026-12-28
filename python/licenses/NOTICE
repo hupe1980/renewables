@@ -2,16 +2,17 @@ renewables
 Copyright (c) 2026 hupe1980. Licensed under MIT OR Apache-2.0.
 
 This crate ports models and checks them against pvlib-python, bsrn, pvanalytics,
-windpowerlib and OpenOA.
-No code of theirs is included; the models are reimplemented from the publications below,
-step by step as the references implement them, and the test fixtures are their outputs.
+windpowerlib, OpenOA and RESKit.
+The models are reimplemented from the publications below, step by step as the references
+implement them. The test fixtures are the references' outputs.
 
-pvlib-python 0.16.1 — BSD 3-Clause License
+pvlib-python 0.16.2 — BSD 3-Clause License
   Copyright (c) 2023 pvlib python Contributors
   Copyright (c) 2014 PVLIB python Development Team
   Copyright (c) 2013 Sandia National Laboratories
   https://github.com/pvlib/pvlib-python
-  The test fixtures in tests/fixtures/pvlib-0.16.1/ are pvlib's outputs.
+  The test fixtures in tests/fixtures/pvlib-0.16.2/ are pvlib's outputs. The DIRINT
+  coefficients in src/dirint_table.rs are those of Perez et al. (1992), as pvlib lists them.
 
 bsrn 0.2.1 — MIT License
   Copyright (c) 2024 Dazhi Yang
@@ -31,10 +32,21 @@ windpowerlib 0.2.2 — MIT License
   https://github.com/wind-python/windpowerlib
   The test fixtures in tests/fixtures/windpowerlib-0.2.2/ are windpowerlib's outputs.
 
-OpenOA 3.2 — BSD 3-Clause License
+OpenOA 3.3.1 — BSD 3-Clause License
   Copyright (c) 2022, Alliance for Sustainable Energy LLC
   https://github.com/NREL/OpenOA
-  The test fixtures in tests/fixtures/openoa-3.2/ are OpenOA's outputs.
+  The test fixtures in tests/fixtures/openoa-3.3.1/ are OpenOA's outputs.
+
+RESKit 0.5.0 — MIT License
+  Copyright (c) 2019-2025 FZJ-ICE-2
+  https://github.com/FZJ-IEK3-VSA/RESKit
+  The test fixture in tests/fixtures/reskit-0.5.0/ is RESKit's output. The coefficients in
+  src/synthetic_curve_table.rs are those of Ryberg et al. (2019), as RESKit lists them.
+
+Deutscher Wetterdienst (DWD), Climate Data Center — CC BY 4.0
+  https://opendata.dwd.de/climate_environment/CDC/
+  tests/measured/dwd-03987-2024.csv holds hourly means computed from the 10-minute global
+  and diffuse irradiance of station 3987 (Potsdam), 2024.
 
 src/sun/spa_tables.rs holds the periodic-term tables of:
   Reda, I. and Andreas, A. (2008). Solar Position Algorithm for Solar Radiation
@@ -53,7 +65,9 @@ Models and their sources:
     approximation formula. Applied Optics 28(22), 4735–4738.
   Decomposition: Erbs, D. G., Klein, S. A. and Duffie, J. A. (1982). Estimation of the
     diffuse radiation fraction for hourly, daily and monthly-average global radiation.
-    Solar Energy 28(4), 293–302. Engerer, N. A. (2015). Minute resolution estimates of
+    Solar Energy 28(4), 293–302. Perez, R., Ineichen, P., Maxwell, E., Seals, R. and
+    Zelenka, A. (1992). Dynamic global-to-direct irradiance conversion models. ASHRAE
+    Transactions 98(1), 354–369. Engerer, N. A. (2015). Minute resolution estimates of
     the diffuse fraction of global irradiance for southeastern Australia. Solar Energy
     116, 215–237. Bright, J. M. and Engerer, N. A. (2019). Engerer2: Global
     re-parameterisation, update, and validation of an irradiance separation model at
@@ -75,6 +89,10 @@ Models and their sources:
     Seals, R., Michalsky, J. and Stewart, R. (1990). Modeling daylight availability and
     irradiance components from direct and global irradiance. Solar Energy 44(5),
     271–289.
+  Trackers: Anderson, K. and Mikofski, M. (2020). Slope-Aware Backtracking for
+    Single-Axis Trackers. NREL/TP-5K00-76626.
+  Bifacial modules: Mikofski, M., Darawali, R., Hamer, M., Neubert, A. and Newmiller, J.
+    (2019). Bifacial Performance Modeling in Large Arrays. 46th IEEE PVSC, 1282–1287.
   Incidence-angle modifiers: De Soto, W., Klein, S. A. and Beckman, W. A. (2006).
     Improvement and validation of a model for photovoltaic array performance. Solar
     Energy 80(1), 78–88. Martin, N. and Ruiz, J. M. (2001). Calculation of the PV
@@ -100,6 +118,10 @@ Models and their sources:
   Wind power curve, air density, normalised wind speed: IEC 61400-12-1:2022. Wind energy
     generation systems — Part 12-1: Power performance measurements of electricity
     producing wind turbines.
+  Synthetic power curve: Ryberg, D. S., Caglayan, D. G., Schmitt, S., Linssen, J.,
+    Stolten, D. and Robinius, M. (2019). The future of European onshore wind energy
+    potential: Detailed distribution and simulation of advanced turbine designs. Energy
+    182, 1222–1238.
   Density-corrected power curve: Svenningsen, L. (2010). Power Curve Air Density
     Correction and Other Power Curve Options in WindPRO. EMD International.
   Wind profiles: the logarithmic profile of a neutral surface layer with a displacement

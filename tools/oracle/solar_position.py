@@ -1,8 +1,8 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["pvlib==0.16.1"]
+# dependencies = ["pvlib==0.16.2"]
 # [tool.uv]
-# exclude-newer = "2026-12-01T00:00:00Z"
+# exclude-newer = "2026-12-28T00:00:00Z"
 # ///
 """Sun position (spa_python) and ΔT (calculate_deltat) fixtures."""
 

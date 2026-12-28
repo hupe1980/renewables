@@ -7,7 +7,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 
-<title>{% block head_title %}{{ config.title }}: PV and wind power from the weather, in Rust, verified against pvlib{% endblock %}</title>
+<title>{% block head_title %}{{ config.title }}: PV and wind power from the weather, in Rust and Python{% endblock %}</title>
 <meta name="description" content="{% block head_description %}{{ config.description }}{% endblock %}">
 <link rel="canonical" href="{% block head_canonical %}{{ config.base_url }}/{% endblock %}">
 <meta name="color-scheme" content="light dark">
@@ -26,6 +26,7 @@
 <meta name="twitter:title" content="{% block head_tw_title %}{{ config.title }}{% endblock %}">
 <meta name="twitter:description" content="{% block head_tw_description %}{{ config.description }}{% endblock %}">
 
+<link rel="alternate" type="text/plain" title="llms.txt" href="{{ get_url(path='llms.txt') }}">
 <link rel="icon" href="{{ get_url(path='favicon.svg') }}" type="image/svg+xml">
 <link rel="stylesheet" href="{{ get_url(path='css/main.css') }}">
 <link rel="stylesheet" href="{{ get_url(path='giallo-light.css') }}" media="(prefers-color-scheme: light)">
@@ -41,10 +42,10 @@
   "name": {{ config.extra.crate_name | json_encode() | safe }},
   "description": {{ config.description | json_encode() | safe }},
   "codeRepository": "{{ config.extra.repository }}",
-  "programmingLanguage": "Rust",
+  "programmingLanguage": ["Rust", "Python"],
   "license": ["https://spdx.org/licenses/MIT.html", "https://spdx.org/licenses/Apache-2.0.html"],
   "url": "{{ config.base_url }}/",
-  "keywords": "photovoltaic, PV forecast, pvlib, solar position, NREL SPA, irradiance, Engerer2, BSRN quality control, PVWatts, wind power curve, Rust, no_std"
+  "keywords": "photovoltaic, PV forecast, pvlib, solar position, NREL SPA, irradiance, DIRINT, single-axis tracker, bifacial, PVWatts, wind power curve, Rust, Python, no_std"
 }
 </script>
 {% endblock %}
@@ -81,7 +82,7 @@
     <strong>{{ config.extra.crate_name }}</strong> — {{ config.extra.license }}.
   </p>
   <p class="muted">
-    Not affiliated with NREL, Sandia or the pvlib project. Models checked against pvlib-python 0.16.1.
+    Not affiliated with NREL, Sandia or the pvlib project. Models checked against pvlib-python 0.16.2.
   </p>
 </footer>
 </body>

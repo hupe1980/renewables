@@ -4,17 +4,20 @@
 
 What a PV plant or a wind turbine produces from the weather, in Rust.
 
-- **PV:** NREL SPA sun position; Ineichen and REST2 clear sky; Erbs, Engerer2 and YANG4
-  decomposition; Perez transposition; cell temperature; PVWatts with up to `N` arrays on one
-  inverter (the count fixed or read from a file), a horizon and an export limit; correct interval means.
+- **PV:** NREL SPA sun position; Ineichen and REST2 clear sky; Erbs, DIRINT, Engerer2
+  and YANG4 decomposition; Perez transposition; cell temperature; PVWatts with up to `N` arrays on one
+  inverter (the count fixed or read from a file), single-axis trackers with backtracking, bifacial
+  modules, a horizon and an export limit; correct interval means.
 - **Measured data:** BSRN quality control, clear-sky detection, the plant's orientation and
   kWp fitted to its meter, the performance ratio (IEC 61724-1 and weather-corrected), the
   variability index.
-- **Wind:** power curves with explicit cut-in and cut-out, quarter-hour means, a forecast's
+- **Wind:** power curves with explicit cut-in and cut-out, a synthetic curve for a turbine
+  known only by its rated power and rotor, quarter-hour means, a forecast's
   wind taken to hub height, IEC air density and the density-corrected curve.
 
 Every model equals its reference implementation (pvlib-python, bsrn, pvanalytics,
-windpowerlib, OpenOA), checked against committed fixtures on every `cargo test`. No I/O, no
+windpowerlib, OpenOA, RESKit), checked against committed fixtures on every `cargo test`; the split of
+GHI is chosen by [measurement](https://hupe1980.github.io/renewables/docs/accuracy/). No I/O, no
 allocation, no dependencies; `no_std` with `libm`. From Python: `pip install renewables`,
 the same models over numpy arrays and pandas time indexes.
 
@@ -22,7 +25,9 @@ the same models over numpy arrays and pandas time indexes.
 [How it works](https://hupe1980.github.io/renewables/docs/how-it-works/) ·
 [From Open-Meteo](https://hupe1980.github.io/renewables/docs/open-meteo/) ·
 [Decomposition, REST2 and quality control](https://hupe1980.github.io/renewables/docs/irradiance-quality/) ·
+[Accuracy](https://hupe1980.github.io/renewables/docs/accuracy/) ·
 [Measured data](https://hupe1980.github.io/renewables/docs/measured-data/) ·
+[Trackers and bifacial](https://hupe1980.github.io/renewables/docs/trackers/) ·
 [Wind](https://hupe1980.github.io/renewables/docs/wind/) ·
 [Coming from pvlib](https://hupe1980.github.io/renewables/docs/pvlib/) ·
 [Python](https://hupe1980.github.io/renewables/docs/python/) ·
@@ -114,11 +119,11 @@ assert!(mean_w < curve.interval_mean(&minutes, Averaging::CurveAtMeanSpeed));
 |---|---|---|
 | `sun` | NREL SPA with refraction; ΔT (Espenak–Meeus); angle of incidence; the sun for an interval mean; apparent solar time (Ridley) | `solarposition.spa_python`, `spa.calculate_deltat`, `irradiance.aoi`; bsrn `_apparent_solar_time` |
 | `atmosphere` | pressure from altitude; Kasten–Young relative and absolute airmass; IEC 61400-12-1 humid air density; temperature and pressure at hub height | pvlib `alt2pres`, `get_relative_airmass`, `get_absolute_airmass`; OpenOA `compute_air_density`; windpowerlib `linear_gradient`, `ideal_gas` |
-| `irradiance` | extraterrestrial (Spencer); Haurwitz, Ineichen and REST2 clear sky; Erbs, Engerer2 and YANG4 decomposition; isotropic, Hay–Davies, HDKR and Perez transposition; ground reflection | `get_extra_radiation`, `clearsky.haurwitz`, `clearsky.ineichen`, `erbs`, `isotropic`, `haydavies`, `reindl`, `perez`, `get_ground_diffuse`; bsrn `engerer2_separation`, `yang4_separation`, `rest2_model` |
+| `irradiance` | extraterrestrial (Spencer); Haurwitz, Ineichen and REST2 clear sky; Erbs, DIRINT, Engerer2 and YANG4 decomposition; isotropic, Hay–Davies, HDKR and Perez transposition; ground reflection | `get_extra_radiation`, `clearsky.haurwitz`, `clearsky.ineichen`, `erbs`, `dirint`, `isotropic`, `haydavies`, `reindl`, `perez`, `get_ground_diffuse`; bsrn `engerer2_separation`, `yang4_separation`, `rest2_model` |
 | `quality` | BSRN limits (physically possible, extremely rare) for GHI, DNI, DHI; closure; diffuse ratio; clear-sky detection (Reno–Hansen, Jordan–Hansen limits); variability index | bsrn `qc.ppl`, `qc.erl`, `qc.closure`, `qc.diff_ratio`; pvlib `detect_clearsky`; pvanalytics `variability_index` |
 | `pv::temperature`, `pv::iam` | Ross, Faiman, SAPM; physical (Fresnel) and Martin–Ruiz incidence-angle modifiers | `temperature.ross`, `faiman`, `sapm_cell`; `iam.physical`, `iam.martin_ruiz` |
-| `pv` | PVWatts DC (with Marion's low-light correction), losses, inverter; `System` with several arrays (`from_slice` when the count comes from a file), a horizon and an export limit; performance ratio, plain and temperature-corrected; orientation and kWp fitted to a meter | `pvwatts_dc`, `pvwatts_losses`, `inverter.pvwatts`, `pvwatts_multi`; pvanalytics `performance_ratio_nrel`, `infer_orientation_fit_pvwatts` |
-| `wind` | power curve (linear, cut-in, cut-out), interval means by a named `Averaging`, the curve at the site's density (Svenningsen); wind speed at hub height (log law, power law); density-normalised wind speed | windpowerlib `power_curve`, `power_curve_density_correction`, `logarithmic_profile`, `hellman`; OpenOA `air_density_adjusted_wind_speed` |
+| `pv` | PVWatts DC (with Marion's low-light correction), losses, inverter; `System` with several arrays (`from_slice` when the count comes from a file), a horizon and an export limit; `Tracker` with backtracking; the back of bifacial modules (`infinite_sheds`); performance ratio, plain and temperature-corrected; orientation and kWp fitted to a meter | `pvwatts_dc`, `pvwatts_losses`, `inverter.pvwatts`, `pvwatts_multi`, `tracking.singleaxis`, `bifacial.infinite_sheds`; pvanalytics `performance_ratio_nrel`, `infer_orientation_fit_pvwatts` |
+| `wind` | power curve (linear, cut-in, cut-out), interval means by a named `Averaging`, the curve at the site's density (Svenningsen), a synthetic curve from rated power and rotor diameter (Ryberg); wind speed at hub height (log law, power law); density-normalised wind speed | windpowerlib `power_curve`, `power_curve_density_correction`, `logarithmic_profile`, `hellman`; OpenOA `air_density_adjusted_wind_speed`; RESKit `PowerCurve.from_specific_power` |
 
 Each step is a plain function you can call alone. `pv::System` runs them for a plant
 (arrays → inverter → export limit) with a required `Grade`:
@@ -126,13 +131,14 @@ Each step is a plain function you can call alone. `pv::System` runs them for a p
 | Grade | Promise |
 |---|---|
 | `Settlement` | a fixed pvlib composition a counterparty can reproduce (the module-plane irradiance of a lost-energy claim); frozen within a major version |
-| `Forecast` | the most accurate set available for the input (Engerer2 with a clear-sky GHI); may improve in a minor version |
+| `Forecast` | the set that measured best for the input (DIRINT for GHI); may improve in a minor version |
 
-Both run Erbs, Perez 1990, the physical IAM, Faiman, PVWatts and the PVWatts inverter
-(pvlib's `ModelChain(transposition_model='perez', aoi_model='physical')`, to 1e-9
-relative). With `Weather::from_ghi(…).with_clear_sky(clear, Resolution::Hourly)` the
-forecast grade splits with Engerer2 instead; give it the site's clear sky (Ineichen with a
-Linke turbidity, REST2, or the provider's), not Haurwitz. The settlement grade ignores it.
+They differ only in how they split GHI: Erbs for settlement, DIRINT for forecasts. At ten
+German weather stations DIRINT cuts the hourly error on east and west roofs from 7 to 8 % to
+about 6 %. It does best when it knows the hours before and after:
+`Weather::from_ghi(…).with_stability(irradiance::stability_index(…))`. With DNI and DHI given,
+both grades are the same. The rest of the chain is Perez 1990, the physical IAM, Faiman,
+PVWatts and the PVWatts inverter, equal to the same functions of pvlib to 1e-9 relative.
 
 ## Conventions
 
@@ -152,8 +158,8 @@ power is 0; `SunPosition::NIGHT` is such a sun, for a slot with no valid site. N
 and never fail; constructors and the series functions return an `Error` that names the
 value and the allowed range.
 
-Where renewables deliberately differs from pvlib, bsrn, pvanalytics, windpowerlib or
-OpenOA (night, NaN, raising, missing data) is listed under
+Where renewables deliberately differs from pvlib, bsrn, pvanalytics, windpowerlib,
+OpenOA or RESKit (night, NaN, raising, missing data) is listed under
 [Verification](https://hupe1980.github.io/renewables/docs/verification/#where-renewables-differs-from-the-references).
 
 ## Features
@@ -171,11 +177,15 @@ With neither `std` nor `libm` the build stops and says which to enable.
 
 ## Verified against the references
 
-`tests/fixtures/` holds 41,617 rows produced by pinned pvlib 0.16.1, bsrn 0.2.1,
-pvanalytics 0.2.2, windpowerlib 0.2.2 and OpenOA 3.2 (`just oracle` regenerates and checks
+`tests/fixtures/` holds 45,446 rows produced by pinned pvlib 0.16.2, bsrn 0.2.1,
+pvanalytics 0.2.2, windpowerlib 0.2.2, OpenOA 3.3.1 and RESKit 0.5.0 (`just oracle` regenerates and checks
 them). The sun position agrees to 1e-9°, the plant chain to 1e-9 relative, the
 closed-form models to 1e-12 relative, and every quality and clear-sky flag exactly. Details:
 [Verification](https://hupe1980.github.io/renewables/docs/verification/).
+
+## Citing
+
+[CITATION.cff](https://github.com/hupe1980/renewables/blob/main/CITATION.cff); GitHub's "Cite this repository" reads it.
 
 ## Licence
 

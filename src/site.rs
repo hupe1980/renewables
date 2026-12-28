@@ -96,6 +96,11 @@ impl Surface {
         Ok(Self { tilt_deg, azimuth_deg })
     }
 
+    /// A plane computed from valid parts, or NaN from an unknown sun.
+    pub(crate) const fn unchecked(tilt_deg: f64, azimuth_deg: f64) -> Self {
+        Self { tilt_deg, azimuth_deg }
+    }
+
     /// Tilt from horizontal in degrees.
     #[must_use]
     pub const fn tilt_deg(self) -> f64 {

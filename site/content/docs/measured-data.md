@@ -1,6 +1,6 @@
 +++
 title = "Measured data"
-description = "Find the clear-sky periods in measured irradiance, fit a plant's orientation and size to its meter, compute the IEC 61724-1 and weather-corrected performance ratio, and score how variable the sky was."
+description = "Find clear-sky periods, fit a PV plant's tilt, azimuth and kWp to its meter, and compute its performance ratio (IEC 61724-1 and weather-corrected)."
 weight = 37
 +++
 
@@ -110,7 +110,8 @@ How it works:
   the export limit (clipped or curtailed), and anything NaN. `Fit::samples` counts the rest.
 - `p_dc0_w` is the effective size: soiling and degradation the array's losses do not
   cover end up in it.
-- `azimuth_deg` may cross north (`300.0..=420.0`). One array is fitted; an east–west roof
+- `azimuth_deg` may cross north (`300.0..=420.0`), and `0.0..=360.0` is the whole circle.
+  A nearly flat roof has no clear azimuth: the size and tilt are good, the azimuth is a guess. One array is fitted; an east–west roof
   comes out as one plane in between.
 
 ## Performance ratio
@@ -179,7 +180,7 @@ assert!(vi > 2.0);
 
 ## Verification
 
-Against pvlib 0.16.1 and pvanalytics 0.2.2 on 11,579 rows:
+Against pvlib 0.16.2 and pvanalytics 0.2.2 on 11,579 rows:
 
 - every clear-sky flag, at 1 to 30 minutes with both sets of limits, including cloud
   passages, an overcast afternoon, a gap and the night, and the scale `alpha` to 1e-12;

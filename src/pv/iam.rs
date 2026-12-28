@@ -3,8 +3,8 @@
 //!
 //! Light that hits the glass at a steep angle is partly reflected: about 5 % is lost at
 //! 60°, all of it at 90°. [`physical`] derives this from Fresnel's equations; [`martin_ruiz`]
-//! is a one-parameter empirical fit. `pv::System` applies [`physical`] to the beam with
-//! `Grade::Forecast`, as pvlib's `ModelChain` does.
+//! is a one-parameter empirical fit. `pv::System` applies [`physical`] to the beam, as
+//! pvlib's `ModelChain` does.
 
 use crate::math::{cosd, exp, maximum, powi, sqrt};
 

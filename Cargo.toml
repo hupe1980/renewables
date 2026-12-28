@@ -3,7 +3,7 @@ name = "renewables"
 version.workspace = true
 edition = "2024"
 rust-version = "1.85"
-description = "PV and wind power from weather and plant data, checked against pvlib, bsrn, pvanalytics, windpowerlib and OpenOA. no_std, no allocation, no dependencies."
+description = "PV and wind power from weather and plant data, checked against pvlib, bsrn, pvanalytics, windpowerlib, OpenOA and RESKit. no_std, no allocation, no dependencies."
 documentation = "https://docs.rs/renewables"
 homepage = "https://hupe1980.github.io/renewables"
 repository = "https://github.com/hupe1980/renewables"
@@ -31,9 +31,6 @@ time = { version = "0.3.47", optional = true, default-features = false }
 
 [dev-dependencies]
 proptest = "1.12"
-# The settlement crate the module-plane irradiance and hub wind are handed to: the
-# handover test compiles against it.
-bilarem = "0.3"
 jiff = { version = "1.1", default-features = true }
 time = { version = "0.3.47", features = ["macros"] }
 
@@ -51,10 +48,14 @@ float_cmp_const = "warn"
 [package.metadata.docs.rs]
 all-features = true
 
+# The tests evaluate millions of samples; overflow checks and debug assertions stay on.
+[profile.test]
+opt-level = 2
+
 # Own workspace root. `python` is the Python package; it is not published to crates.io.
 [workspace]
 members = ["python"]
 
 # The crate and the Python package share one version.
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"

@@ -51,6 +51,10 @@ mod imp {
         x.floor()
     }
     #[inline]
+    pub fn ceil(x: f64) -> f64 {
+        x.ceil()
+    }
+    #[inline]
     pub fn ln(x: f64) -> f64 {
         x.ln()
     }
@@ -63,7 +67,7 @@ mod imp {
 
 #[cfg(all(feature = "libm", not(feature = "std")))]
 mod imp {
-    pub use libm::{acos, asin, atan, atan2, cos, exp, floor, sin, sqrt, tan};
+    pub use libm::{acos, asin, atan, atan2, ceil, cos, exp, floor, sin, sqrt, tan};
     #[inline]
     pub fn ln(x: f64) -> f64 {
         libm::log(x)
@@ -108,6 +112,12 @@ pub(crate) fn cosd(x: f64) -> f64 {
 #[inline]
 pub(crate) fn sind(x: f64) -> f64 {
     sin(rad(x))
+}
+
+/// `tan` of an angle in degrees (pvlib `tools.tand`).
+#[inline]
+pub(crate) fn tand(x: f64) -> f64 {
+    tan(rad(x))
 }
 
 /// Python's float `%`: the result has the sign of the divisor (NumPy `remainder`).

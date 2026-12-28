@@ -1,6 +1,6 @@
 base_url = "https://hupe1980.github.io/renewables"
 title = "renewables"
-description = "PV and wind power from the weather in Rust: NREL SPA sun position, Erbs and Engerer2 decomposition, Perez transposition, BSRN quality control, PVWatts, and certified wind power curves, each verified against pvlib, bsrn, windpowerlib or OpenOA. no_std, zero dependencies."
+description = "PV and wind power from the weather in Rust and Python: solar position, trackers, bifacial modules and wind power curves, verified against pvlib."
 default_language = "en"
 author = "hupe1980"
 

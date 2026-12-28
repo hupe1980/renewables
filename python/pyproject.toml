@@ -7,7 +7,7 @@ name = "renewables"
 # From python/Cargo.toml: the version and the readme. A static readme would resolve to the
 # crate's README.md when a wheel is built from the sdist.
 dynamic = ["version", "readme"]
-description = "PV and wind power from weather and plant data, checked against pvlib, bsrn, pvanalytics, windpowerlib and OpenOA"
+description = "PV and wind power from weather and plant data, checked against pvlib, bsrn, pvanalytics, windpowerlib, OpenOA and RESKit"
 requires-python = ">=3.11"
 license = "MIT OR Apache-2.0"
 # Copies of the repository's files (`just python` checks they are identical).

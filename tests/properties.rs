@@ -2,7 +2,7 @@
 //!
 //! No public physics function panics; `UtcTime` never panics or wraps; the plant's AC power
 //! is NaN or in [0, min(AC rating, export limit)]; a wind turbine's power is NaN or in
-//! [0, rated]; any curve the constructor accepts can be read; Engerer2 never makes light;
+//! [0, rated]; rows of modules make no light; any curve the constructor accepts can be read; no split makes light;
 //! clear-sky detection on any series and any limits either refuses or flags whole windows.
 
 use proptest::prelude::*;
@@ -30,17 +30,18 @@ fn any_f64() -> impl Strategy<Value = f64> {
     ]
 }
 
-fn sun_any() -> impl Strategy<Value = SunPosition> {
-    (any_f64(), any_f64(), any_f64(), any_f64(), any_f64(), any_f64()).prop_map(|(e, g, a, x, f, h)| {
-        SunPosition {
+fn sun_any() -> BoxedStrategy<SunPosition> {
+    (any_f64(), any_f64(), any_f64(), any_f64(), any_f64(), any_f64(), any_f64())
+        .prop_map(|(e, g, a, x, f, h, p)| SunPosition {
             apparent_elevation_deg: e,
             elevation_deg: g,
             azimuth_deg: a,
             dni_extra_w_m2: x,
             sunlit_fraction: f,
             solar_time_h: h,
-        }
-    })
+            pressure_pa: p,
+        })
+        .boxed()
 }
 
 fn surface_any() -> impl Strategy<Value = Surface> {
@@ -141,7 +142,11 @@ proptest! {
     #[test]
     fn ac_power_is_bounded(s in sun_any(), ghi in any_f64(), ta in any_f64(), ws in any_f64(), surface in surface_any(), c in components_any()) {
         let plant = pv::System::new(
-            [pv::Array::new(surface, 10_000.0).unwrap(), pv::Array::new(Surface::new(90.0, 270.0).unwrap(), 3_000.0).unwrap()],
+            [
+                pv::Array::new(surface, 10_000.0).unwrap().with_bifacial(pv::Rows::new(2.0, 5.0, 1.5).unwrap(), 0.8).unwrap(),
+                pv::Array::new(pv::Tracker::new(10.0, 200.0, 55.0).unwrap(), 3_000.0).unwrap(),
+                pv::Array::new(Surface::new(90.0, 270.0).unwrap(), 3_000.0).unwrap(),
+            ],
             pv::Inverter::pvwatts(8_000.0, 0.96).unwrap(),
         ).with_export_limit(6_000.0).unwrap()
         .with_horizon(pv::Horizon::new(&[5.0, 20.0, 0.0, 12.5]).unwrap());
@@ -157,6 +162,46 @@ proptest! {
                     prop_assert_eq!(b.ac_w, 0.0);
                 }
             }
+        }
+    }
+
+    /// A tracker's plane is one a fixed array could have, for any sun.
+    #[test]
+    fn a_tracker_stays_in_its_range(s in sun_any(), axis in (0.0..=90.0f64, 0.0..359.9f64, 0.1..=90.0f64),
+                                    back in proptest::option::of((0.01..=1.0f64, -89.0..=89.0f64))) {
+        let mut tracker = pv::Tracker::new(axis.0, axis.1, axis.2).unwrap();
+        if let Some((gcr, cross)) = back {
+            tracker = tracker.with_backtracking(gcr, cross).unwrap();
+        }
+        let (rotation, plane) = (tracker.rotation_deg(s), tracker.surface(s));
+        prop_assert!(rotation.is_nan() || rotation.abs() <= axis.2, "{rotation}");
+        prop_assert!(plane.tilt_deg().is_nan() || (0.0..=180.0).contains(&plane.tilt_deg()), "{plane:?}");
+        prop_assert!(plane.azimuth_deg().is_nan() || (0.0..360.0).contains(&plane.azimuth_deg()), "{plane:?}");
+        prop_assert_eq!(rotation.is_nan(), plane.tilt_deg().is_nan());
+    }
+
+    /// Rows return no light that is negative, nor more than the sky and the ground send.
+    #[test]
+    fn rows_make_no_light(s in sun_any(), c in components_any(), surface in surface_any(), albedo in 0.0..=1.0f64,
+                          gcr in 0.001..=1.0f64, height in 0.001..=10.0f64, any in any_f64(),
+                          real in (0.0..90.0f64, 0.0..360.0f64, 0.0..1_000.0f64, 0.0..700.0f64)) {
+        let rows = pv::Rows::new(5.0 * gcr, 5.0, 5.0 * height).unwrap();
+        let _ = pv::infinite_sheds(c, s, surface, rows, any);
+        let _ = pv::Rows::new(any, c.ghi, c.dni);
+        let (zenith, azimuth_deg, dni, dhi) = real;
+        let sun = SunPosition {
+            apparent_elevation_deg: 90.0 - zenith, elevation_deg: 90.0 - zenith, azimuth_deg,
+            dni_extra_w_m2: 1_366.1, sunlit_fraction: 1.0, solar_time_h: 12.0, pressure_pa: 101_325.0,
+        };
+        let ghi = dhi + dni * sun.cos_zenith();
+        let both = pv::infinite_sheds(Components { ghi, dni, dhi }, sun, surface, rows, albedo);
+        for (poa, shaded) in [(both.front, both.front_shaded), (both.back, both.back_shaded)] {
+            for part in [poa.beam, poa.circumsolar, poa.sky_diffuse, poa.ground_diffuse] {
+                prop_assert!(part >= -1e-9 && part.is_finite(), "{both:?}");
+            }
+            prop_assert!((0.0..=1.0).contains(&shaded), "{both:?}");
+            prop_assert!(poa.sky_diffuse <= dhi + 1e-9, "{both:?}");
+            prop_assert!(poa.ground_diffuse <= albedo * ghi * (1.0 + 1e-9) + 1e-9, "{both:?}");
         }
     }
 
@@ -224,6 +269,17 @@ proptest! {
         prop_assert!((0.0..=curve.rated_w()).contains(&p), "{v}: {p}");
     }
 
+    /// Any nameplate gives a curve that starts at 0 and reaches its rated power, or an error.
+    #[test]
+    fn a_synthetic_curve_is_whole(rated in 1e3..2e7f64, rotor in 5.0..250.0f64, cut_out in 5.0..40.0f64, any in (any_f64(), any_f64(), any_f64())) {
+        let _ = wind::PowerCurve::synthetic(any.0, any.1, any.2);
+        if let Ok(curve) = wind::PowerCurve::synthetic(rated, rotor, cut_out) {
+            prop_assert_eq!(curve.rated_w(), rated);
+            prop_assert_eq!(curve.power(cut_out), rated);
+            prop_assert_eq!(curve.power(0.5), 0.0);
+        }
+    }
+
     #[test]
     fn air_density_never_panics(t in any_f64(), p in any_f64(), rh in any_f64(), v in any_f64(), r in any_f64()) {
         let rho = atmosphere::air_density(t, p, rh);
@@ -269,6 +325,37 @@ proptest! {
             prop_assert!(c.dni.is_nan() || c.dni >= 0.0, "{c:?}");
         }
         let _ = quality::check(c, s);
+    }
+
+    /// DIRINT never panics, whatever the neighbours; its components close, are not negative,
+    /// and are NaN when GHI or the stability is.
+    #[test]
+    fn dirint_closes_and_never_makes_light(ghi in any_f64(), s in sun_any(), stability in proptest::option::of(any_f64()),
+                                           before in (any_f64(), sun_any()), after in (any_f64(), sun_any())) {
+        let index = irradiance::stability_index((ghi, s), Some(before), Some(after));
+        prop_assert!(index.is_none_or(|i| i.is_nan() || (0.0..=1.0).contains(&i)), "{index:?}");
+        let real = SunPosition {
+            azimuth_deg: 180.0, dni_extra_w_m2: 1_366.1, pressure_pa: 95_000.0,
+            apparent_elevation_deg: s.apparent_elevation_deg.clamp(-90.0, 90.0), ..s
+        };
+        for s in [s, real] {
+            for stability in [stability, index, None] {
+                let c = irradiance::dirint(ghi, s, stability);
+                let known = !s.azimuth_deg.is_nan() && !s.apparent_elevation_deg.is_nan();
+                if known && !s.is_up() {
+                    prop_assert_eq!(c, Components::NIGHT);
+                } else if ghi.is_nan() || stability.is_some_and(f64::is_nan) || !known {
+                    prop_assert!(c.dni.is_nan() && c.dhi.is_nan(), "{c:?}");
+                } else if ghi >= 0.0 && ghi.is_finite() && s.apparent_elevation_deg <= 90.0 && !c.dni.is_nan() {
+                    prop_assert!(c.dni >= 0.0 && (0.0..=ghi).contains(&c.dhi), "{c:?}");
+                    prop_assert!((c.dhi + c.dni * s.cos_zenith() - ghi).abs() <= 1e-9 * ghi, "{c:?}");
+                }
+            }
+        }
+        // A real sun and a finite GHI always give a split.
+        if real.is_up() && ghi.is_finite() {
+            prop_assert!(!irradiance::dirint(ghi, real, None).dni.is_nan());
+        }
     }
 
     /// YANG4 keeps the same bounds for any hourly input; the hourly diffuse fraction is NaN
@@ -369,7 +456,7 @@ proptest! {
 }
 
 proptest! {
-    // A fit evaluates some 600 orientations; fewer cases keep the suite fast.
+    // A fit evaluates some 600 to 10,000 orientations; fewer cases keep the suite fast.
     #![proptest_config(ProptestConfig { cases: 300, failure_persistence: None, ..ProptestConfig::default() })]
 
     /// The orientation fit refuses or returns a surface within the ranges, on any samples.
@@ -392,6 +479,11 @@ proptest! {
             if let Ok(fit) = guess.fit(&observations, t.clone(), a.clone()) {
                 prop_assert!(fit.samples >= 3);
                 prop_assert!(fit.surface.tilt_deg() >= *t.start() - 1e-9 && fit.surface.tilt_deg() <= *t.end() + 1e-9);
+                let azimuth = fit.surface.azimuth_deg();
+                prop_assert!(
+                    [azimuth, azimuth + 360.0].iter().any(|z| (*a.start() - 1e-9..=*a.end() + 1e-9).contains(z)),
+                    "{azimuth} outside {a:?}"
+                );
                 prop_assert!(fit.p_dc0_w > 0.0 && fit.p_dc0_w.is_finite(), "{:?}", fit);
             }
         }

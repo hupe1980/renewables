@@ -9,7 +9,7 @@ from conftest import fixture
 import renewables as rn
 from renewables import atmosphere, irradiance, pv, quality, wind
 
-PVLIB = "pvlib-0.16.1"
+PVLIB = "pvlib-0.16.2"
 
 
 def utc(unix: object) -> pd.DatetimeIndex:
@@ -33,7 +33,12 @@ def test_solar_position_equals_pvlib_spa() -> None:
 
 
 def test_one_array_plant_equals_pvlib_in_both_grades() -> None:
-    f, rel, abs_ = fixture(PVLIB, "system")
+    for name, grade in (("system", "settlement"), ("system_forecast", "forecast")):
+        one_array_plant(name, grade)
+
+
+def one_array_plant(name: str, grade: pv.Grade) -> None:
+    f, rel, abs_ = fixture(PVLIB, name)
     for r in f.itertuples():
         site = rn.Site(r.lat, r.lon, r.altitude_m)
         array = pv.Array(
@@ -42,13 +47,96 @@ def test_one_array_plant_equals_pvlib_in_both_grades() -> None:
         limit = r.export_limit if r.export_limit > 0 else None
         plant = pv.System(array, pv.Inverter(r.pac0, r.eta_inv_nom), export_limit_w=limit)
         sun = rn.sun.position(site, utc([r.unixtime]))
-        for grade in ("settlement", "forecast"):
+        b = plant.breakdown(sun, ghi=r.ghi, t_air_c=r.temp_air, wind_m_s=r.wind_speed, grade=grade)
+        got = [b["dni"][0], b["dhi"][0], b["poa_total_0"][0], b["dc_w_0"][0], b.ac_w[0]]
+        want = [r.dni, r.dhi, r.poa_global, r.pdc, r.pac]
+        np.testing.assert_allclose(got, want, rtol=rel, atol=abs_)
+
+
+def test_trackers_equal_pvlib() -> None:
+    f, rel, abs_ = fixture(PVLIB, "tracker")
+    keys = ["axis_tilt", "axis_azimuth", "max_angle", "gcr", "cross_axis_tilt"]
+    for (tilt, azimuth, largest, gcr, cross), g in f.groupby(keys):
+        tracker = pv.Tracker(tilt, azimuth, largest, backtracking=(gcr, cross) if gcr > 0 else None)
+        times = pd.date_range("2026-06-21", periods=len(g), freq="1min", tz="UTC")
+        sun = rn.sun.from_angles(
+            rn.Site(0, 0), times, apparent_zenith_deg=g["zenith"], azimuth_deg=g["azimuth"]
+        )
+        t = pv.track(tracker, sun)
+        np.testing.assert_allclose(t.rotation_deg, g["rotation"], rtol=rel, atol=abs_)
+        np.testing.assert_allclose(t.tilt_deg, g["surface_tilt"], rtol=rel, atol=abs_)
+        turn = (t.azimuth_deg - g["surface_azimuth"] + 540) % 360 - 180
+        np.testing.assert_allclose(turn, 0, atol=abs_)
+
+
+def test_infinite_sheds_equals_pvlib() -> None:
+    f, rel, abs_ = fixture(PVLIB, "sheds")
+    for r in f.itertuples():
+        sun = rn.sun.from_angles(
+            rn.Site(0, 0),
+            utc([0]),
+            apparent_zenith_deg=r.zenith,
+            azimuth_deg=r.azimuth,
+            dni_extra_w_m2=r.dni_extra,
+        )
+        sky = irradiance.Components(*(np.array([v]) for v in (r.ghi, r.dni, r.dhi)))
+        rows = pv.Rows(r.width, r.pitch, r.height)
+        plane = rn.Surface(r.tilt, r.surface_azimuth)
+        s = pv.infinite_sheds(sky, sun, plane, rows, albedo=r.albedo)
+        got = [s.front_shaded[0], s.back_shaded[0]]
+        want = [r.front_shaded, r.back_shaded]
+        for side, name in ((s.front, "front"), (s.back, "back")):
+            got += [side.beam[0] + side.circumsolar[0], side.sky_diffuse[0], side.ground_diffuse[0]]
+            want += [getattr(r, f"{name}_{part}") for part in ("direct", "sky", "ground")]
+        np.testing.assert_allclose(got, want, rtol=rel, atol=abs_)
+
+
+def test_a_bifacial_plant_on_trackers_equals_pvlib() -> None:
+    f, rel, abs_ = fixture(PVLIB, "system_tracker")
+    rows = pv.Rows(2.0, 5.0, 1.5)
+    tracker = pv.Tracker(backtracking=(rows.gcr, 0.0))
+    for (forecast, bifacial), g in f.groupby(["forecast", "bifacial"]):
+        array = pv.Array(tracker, 100_000, albedo=0.3, bifacial=(rows, 0.7) if bifacial else None)
+        plant = pv.System(array, pv.Inverter(80_000, 0.98), export_limit_w=70_000)
+        for r in g.itertuples():  # one at a time: the fixture splits each GHI on its own
             b = plant.breakdown(
-                sun, ghi=r.ghi, t_air_c=r.temp_air, wind_m_s=r.wind_speed, grade=grade
+                rn.sun.position(rn.Site(37.4, -6.0, 10.0), utc([r.unixtime])),
+                ghi=r.ghi,
+                t_air_c=r.temp_air,
+                wind_m_s=r.wind_speed,
+                grade="forecast" if forecast else "settlement",
             )
-            got = [b["dni"][0], b["dhi"][0], b["poa_total_0"][0], b["dc_w_0"][0], b.ac_w[0]]
-            want = [r.dni, r.dhi, r.poa_global, r.pdc, r.pac]
-            np.testing.assert_allclose(got, want, rtol=rel, atol=abs_)
+            names = ["surface_tilt_0", "poa_total_0", "back_w_m2_0", "dc_after_losses_w_0", "ac_w"]
+            want = [r.surface_tilt, r.poa_global, r.poa_back, r.pdc, r.pac]
+            np.testing.assert_allclose([b[n][0] for n in names], want, rtol=rel, atol=abs_)
+
+
+def test_synthetic_curves_equal_reskit() -> None:
+    f, rel, abs_ = fixture("reskit-0.5.0", "synthetic_curve")
+    for (rated, rotor, cut_out), g in f.groupby(["rated_w", "rotor_diameter_m", "cut_out"]):
+        curve = wind.PowerCurve.synthetic(rated, rotor, cut_out_m_s=cut_out)
+        np.testing.assert_allclose(curve.power(g["wind_speed"]), g["power"], rtol=rel, atol=abs_)
+
+
+def test_dirint_equals_pvlib() -> None:
+    f, _, abs_ = fixture(PVLIB, "dirint")
+    # The sun carries the pressure of the site's altitude: compare the sea-level rows, to the
+    # 1.2e-8 by which pvlib's alt2pres misses 101,325 Pa at 0 m.
+    f = f[f["pressure"] == 101_325.0]
+    hour = pd.Timedelta("1h")
+    for r in f.itertuples():
+        t = pd.Timestamp("2026-06-21 12:00", tz="UTC")
+        sun = rn.sun.from_angles(
+            rn.Site(0, 0, 0),
+            [t - hour, t, t + hour],
+            apparent_zenith_deg=[r.zenith_before, r.zenith, r.zenith_after],
+            azimuth_deg=180.0,
+            dni_extra_w_m2=r.dni_extra,
+        )
+        ghi = [r.ghi_before, r.ghi, r.ghi_after]
+        for neighbours, want in ((True, r.dni), (False, r.dni_pointwise)):
+            got = irradiance.dirint(ghi, sun, neighbours=neighbours).dni[1]
+            np.testing.assert_allclose(got, want, rtol=2e-8, atol=abs_)
 
 
 def test_clear_sky_detection_equals_pvlib_flag_for_flag() -> None:
@@ -105,7 +193,7 @@ def test_elementwise_models_equal_their_references() -> None:
     d, rel, abs_ = fixture(PVLIB, "pvwatts_dc")
     got = pv.pvwatts_dc(d["effective_irradiance"], d["temp_cell"], d["pdc0"], d["gamma_pdc"])
     np.testing.assert_allclose(got, d["pdc"], rtol=rel, atol=abs_)
-    a, rel, abs_ = fixture("openoa-3.2", "air_density")
+    a, rel, abs_ = fixture("openoa-3.3.1", "air_density")
     got = atmosphere.air_density(a["temp_air"], a["pressure"], a["relative_humidity"])
     np.testing.assert_allclose(got, a["density"], rtol=rel, atol=abs_)
 

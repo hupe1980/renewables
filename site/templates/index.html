@@ -10,11 +10,11 @@
       "name": {{ config.extra.crate_name | json_encode() | safe }},
       "description": {{ config.description | json_encode() | safe }},
       "codeRepository": {{ config.extra.repository | json_encode() | safe }},
-      "programmingLanguage": "Rust",
+      "programmingLanguage": ["Rust", "Python"],
       "runtimePlatform": "Rust (std, no_std, wasm32)",
       "license": ["https://spdx.org/licenses/MIT.html", "https://spdx.org/licenses/Apache-2.0.html"],
       "url": "{{ config.base_url }}/",
-      "keywords": "PV forecast, photovoltaic yield, solar power, wind power curve, air density, pvlib, windpowerlib, solar position, NREL SPA, irradiance, Perez transposition, east-west roof, horizon shading, PVWatts, Rust, Python, numpy, no_std, embedded"
+      "keywords": "PV forecast, photovoltaic yield, solar power, wind power curve, air density, pvlib, windpowerlib, solar position, NREL SPA, irradiance, Perez transposition, DIRINT, single-axis tracker, backtracking, bifacial, synthetic power curve, east-west roof, horizon shading, PVWatts, Rust, Python, numpy, no_std, embedded"
     },
     {
       "@type": "FAQPage",
@@ -41,7 +41,7 @@
     <h1>Solar and wind power from the weather,<br>verified against pvlib and windpowerlib</h1>
     <p class="lede">renewables computes what a PV plant or a wind turbine produces from the
       weather, and checks what a plant measured. Every model equals its reference (pvlib-python,
-      bsrn, pvanalytics, windpowerlib, OpenOA), checked on every <code>cargo test</code>.
+      bsrn, pvanalytics, windpowerlib, OpenOA, RESKit), checked on every <code>cargo test</code>.
       No I/O, no allocation, no dependencies, <code>no_std</code>.</p>
     <div class="cta">
       <a class="btn btn-primary" href="{{ get_url(path='@/docs/getting-started.md') }}">Get started</a>
@@ -53,9 +53,9 @@ pip install renewables</code></pre>
   </section>
 
   <ul class="stats" aria-label="Key figures">
-    <li><strong>41,617</strong><span>reference rows: pvlib, bsrn, pvanalytics, windpowerlib, OpenOA</span></li>
+    <li><strong>45,446</strong><span>reference rows: pvlib, bsrn, pvanalytics, windpowerlib, OpenOA, RESKit</span></li>
     <li><strong>5e-11°</strong><span>sun position vs pvlib</span></li>
-    <li><strong>~1.4 µs</strong><span>per plant evaluation, SPA included</span></li>
+    <li><strong>~1.2 µs</strong><span>per plant evaluation, SPA included</span></li>
     <li><strong>0</strong><span>dependencies by default</span></li>
   </ul>
 
@@ -63,8 +63,8 @@ pip install renewables</code></pre>
     <h2 id="chain">The whole chain, one call</h2>
     <ol class="chain">
       <li><strong>Sun</strong><span>NREL SPA, instant or interval</span></li>
-      <li><strong>Decompose</strong><span>GHI → DNI + DHI (Erbs, Engerer2, YANG4)</span></li>
-      <li><strong>Transpose</strong><span>Perez onto each array, horizon, IAM</span></li>
+      <li><strong>Decompose</strong><span>GHI → DNI + DHI (DIRINT, Erbs, Engerer2, YANG4)</span></li>
+      <li><strong>Transpose</strong><span>Perez onto each roof or tracker, horizon, IAM, the modules' back</span></li>
       <li><strong>Temperature</strong><span>Faiman, wind-cooled</span></li>
       <li><strong>DC</strong><span>PVWatts, losses</span></li>
       <li><strong>AC</strong><span>shared inverter, clipping, export limit</span></li>
@@ -86,12 +86,14 @@ pip install renewables</code></pre>
 
   <h2 id="why-renewables">Built to be trusted</h2>
   <div class="grid">
-    <div class="card"><h3>Same numbers as pvlib</h3><p>A port of pvlib's arithmetic, guards and clamps, pinned to 0.16.1 fixtures that CI regenerates on every push. Differences are listed, never hidden.</p></div>
+    <div class="card"><h3>Same numbers as pvlib</h3><p>A port of pvlib's arithmetic, guards and clamps, pinned to 0.16.2 fixtures that CI regenerates on every push. Differences are listed, never hidden.</p></div>
+    <div class="card"><h3>Chosen by measurement</h3><p>The forecast grade splits GHI with DIRINT because it had the lowest error at ten German weather stations. <a href="{{ get_url(path='@/docs/accuracy.md') }}">The numbers and their limits</a> are public, and one command reproduces them.</p></div>
     <div class="card"><h3>Honest at the edges</h3><p>Night is exactly 0 W. NaN in gives NaN out, never a plausible number. Physics never panics; constructors name the bad value and the allowed range.</p></div>
     <div class="card"><h3>Runs anywhere</h3><p><code>no_std</code> with <code>libm</code>, no allocation, no panic path in a Cortex-M build. Servers, gateways, inverters, the browser through WebAssembly.</p></div>
     <div class="card"><h3>Explainable</h3><p><code>breakdown</code> shows beam, diffuse, ground, cell temperature, losses, clipping and curtailment for every result.</p></div>
     <div class="card"><h3>Settlement-grade</h3><p><code>Grade::Settlement</code> gives a module-plane irradiance a counterparty can reproduce with pvlib, frozen within a major version, ready for <a href="https://docs.rs/bilarem">bilarem</a>'s Redispatch settlement.</p></div>
     <div class="card"><h3>Real roofs, real forecasts</h3><p>East and west on one inverter, a skyline that hides the low sun, and hourly means that keep the sunrise hour. Every Rust energy manager hand-rolls these; here they are tested.</p></div>
+    <div class="card"><h3>From balcony to solar park</h3><p>Fixed planes and single-axis trackers with backtracking, one-sided and bifacial modules, mixed behind one inverter. <a href="{{ get_url(path='@/docs/trackers.md') }}">Trackers and bifacial modules</a>.</p></div>
     <div class="card"><h3>Checks your sensors</h3><p><code>quality::check</code> runs the BSRN limits, closure and diffuse-ratio tests on measured GHI, DNI and DHI: an iced dome, a stopped tracker or swapped columns show up before they settle a claim. <code>detect_clear_sky</code> finds the clear minutes, <code>System::fit</code> the roof's real tilt, azimuth and kWp; the performance ratio comes plain or weather-corrected.</p></div>
     <div class="card"><h3>Typed, not guessed</h3><p>Units in every name, azimuth from north, generation positive. Validated types make a wrong plant hard to build.</p></div>
   </div>

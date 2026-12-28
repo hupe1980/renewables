@@ -12,7 +12,7 @@ import math
 from pathlib import Path
 
 FIXTURES = Path(__file__).resolve().parents[2] / "tests" / "fixtures"
-PINNED = {"pvlib": "0.16.1", "windpowerlib": "0.2.2", "openoa": "3.2", "bsrn": "0.2.1", "pvanalytics": "0.2.2"}
+PINNED = {"pvlib": "0.16.2", "windpowerlib": "0.2.2", "openoa": "3.3.1", "bsrn": "0.2.1", "pvanalytics": "0.2.2", "reskit": "0.5.0"}
 
 
 def fmt(v):
@@ -28,9 +28,9 @@ def fmt(v):
     return repr(v)
 
 
-def write(name, generator, columns, rows, rel, abs_, library="pvlib"):
-    """Write tests/fixtures/<library>-<version>/<name>.csv."""
-    version = importlib.metadata.version(library)
+def write(name, generator, columns, rows, rel, abs_, library="pvlib", version=None):
+    """Write tests/fixtures/<library>-<version>/<name>.csv; `version` for a library that is not installed."""
+    version = version or importlib.metadata.version(library)
     assert version == PINNED[library], (library, version)
     reference = f"{library}-{version}"
     out_dir = FIXTURES / reference

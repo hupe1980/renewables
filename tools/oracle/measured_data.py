@@ -1,8 +1,8 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["pvlib==0.16.1", "pvanalytics==0.2.2"]
+# dependencies = ["pvlib==0.16.2", "pvanalytics==0.2.2"]
 # [tool.uv]
-# exclude-newer = "2026-12-01T00:00:00Z"
+# exclude-newer = "2026-12-28T00:00:00Z"
 # ///
 """References for measured data: clear-sky detection, SAPM cell temperature, performance
 ratio and variability index.

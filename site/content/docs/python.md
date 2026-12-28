@@ -77,7 +77,7 @@ ac_w = plant.ac_power(sun, ghi=ghi, t_air_c=20.0, wind_m_s=2.0)
 assert ac_w[0] == 0.0 and np.nanmax(ac_w) <= 6_000      # night is 0, the limit holds
 
 why = plant.breakdown(sun, ghi=ghi, t_air_c=20.0, wind_m_s=2.0)
-print(why.decomposition)                                  # "erbs"
+print(why.decomposition)                                  # "dirint"
 print(why.to_pandas()[["poa_total_0", "poa_total_1", "clipped_w", "curtailed_w", "ac_w"]])
 ```
 
@@ -85,16 +85,17 @@ The weather decides the decomposition, as in Rust:
 
 | Given | Forecast grade | Settlement grade |
 |---|---|---|
-| `ghi` | Erbs | Erbs |
-| `ghi`, `ghi_clear`, `resolution` | Engerer2 | Erbs |
+| `ghi` | DIRINT | Erbs |
 | `ghi`, `dni`, `dhi` | as given | as given |
 
-`ghi_clear` is the site's clear sky: `clear_sky_ineichen` with the site's Linke turbidity,
-`clear_sky_rest2`, or the provider's clear-sky field; Haurwitz ignores altitude and
-turbidity.
+DIRINT reads the samples before and after each one, up to 1.5 hours away, so pass a series
+in time order. A single value works too, a little less well ([Accuracy](@/docs/accuracy.md)).
 
 `grade="settlement"` is reproducible with pvlib and frozen within a major version; see
 [How it works](@/docs/how-it-works.md).
+
+[Trackers and bifacial modules](@/docs/trackers.md) has the same for `pv.Tracker` and
+`bifacial=(rows, 0.7)`.
 
 ## Measured data
 
@@ -143,7 +144,8 @@ p_w = curve.power(v_hub, density_kg_m3=rho)
 mean_w = curve.interval_mean([9.1, 9.8, 10.4, 9.6], averaging="mean_of_curve")
 ```
 
-`PowerCurve` is for forecasts and plausibility. The certified curve of a Redispatch
+`PowerCurve.synthetic(rated_w, rotor_diameter_m)` gives a typical curve when only the nameplate
+is known. `PowerCurve` is for forecasts and plausibility. The certified curve of a Redispatch
 lost-energy claim is the [bilarem](https://pypi.org/project/bilarem/) package's; see
 [Wind power curves](@/docs/wind.md).
 
@@ -169,8 +171,8 @@ out.
 |---|---|
 | `renewables` | `Site`, `Surface`, `Error` |
 | `renewables.sun` | `position`, `from_angles`, `SolarPosition`, `incidence_deg`, `delta_t`, `extraterrestrial`, `solar_time_h` |
-| `renewables.irradiance` | `clear_sky_ineichen`, `clear_sky_rest2`, `clear_sky_haurwitz`, `erbs`, `engerer2`, `yang4`, `transpose` |
-| `renewables.pv` | `System`, `Array`, `Inverter`, `Losses`, `Horizon`, `Fit`; `faiman`, `ross`, `sapm`, `iam_physical`, `iam_martin_ruiz`, `pvwatts_dc`, `pvwatts_dc_marion`, `pvwatts_inverter`, `performance_ratio`, `performance_ratio_corrected`, `weighted_cell_temperature` |
+| `renewables.irradiance` | `clear_sky_ineichen`, `clear_sky_rest2`, `clear_sky_haurwitz`, `erbs`, `dirint`, `engerer2`, `yang4`, `transpose` |
+| `renewables.pv` | `System`, `Array`, `Inverter`, `Losses`, `Horizon`, `Tracker`, `Rows`, `Fit`; `track`, `infinite_sheds`; `faiman`, `ross`, `sapm`, `iam_physical`, `iam_martin_ruiz`, `pvwatts_dc`, `pvwatts_dc_marion`, `pvwatts_inverter`, `performance_ratio`, `performance_ratio_corrected`, `weighted_cell_temperature` |
 | `renewables.quality` | `check`, `Level`, `detect_clear_sky`, `variability_index` |
 | `renewables.wind` | `PowerCurve`, `speed_at_height`, `normalise_wind_speed` |
 | `renewables.atmosphere` | `air_density`, `pressure_at_altitude`, `temperature_at_height`, `pressure_at_height`, `airmass_relative`, `airmass_absolute` |

@@ -1,0 +1,30 @@
+cff-version: 1.2.0
+message: "If you use renewables in research, please cite it as below."
+type: software
+title: "renewables: PV and wind power from weather and plant data in pure Rust"
+abstract: >-
+  Solar position, clear sky, decomposition and transposition of irradiance, PV plants from
+  the module plane to the meter on roofs and trackers, wind turbines from the power curve, and quality control of
+  measured data. Every model is checked against its published reference implementation
+  (pvlib, bsrn, pvanalytics, windpowerlib, OpenOA, RESKit), and the choice of the irradiance split
+  against public measurements. A Rust crate without dependencies and a Python package.
+authors:
+  - family-names: Hübner
+    given-names: Frank
+    alias: hupe1980
+version: 0.5.0
+date-released: 2026-12-28
+license:
+  - MIT
+  - Apache-2.0
+repository-code: "https://github.com/hupe1980/renewables"
+url: "https://hupe1980.github.io/renewables/"
+keywords:
+  - photovoltaics
+  - solar irradiance
+  - solar position
+  - transposition
+  - wind power
+  - power curve
+  - performance ratio
+  - renewable energy

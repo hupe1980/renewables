@@ -129,6 +129,7 @@ fn an_unknown_sun_gives_nan() {
         dni_extra_w_m2: 1366.1,
         sunlit_fraction: f64::NAN,
         solar_time_h: 12.0,
+        pressure_pa: 101_325.0,
     };
     assert!(irradiance::clear_sky_haurwitz(s).is_nan());
     assert!(irradiance::erbs(500.0, s).dni.is_nan());
@@ -307,6 +308,7 @@ fn the_low_sun_produces_no_light_from_nowhere() {
         dni_extra_w_m2: 1400.0,
         sunlit_fraction: 1.0,
         solar_time_h: 12.0,
+        pressure_pa: 101_325.0,
     };
     let c = irradiance::erbs(30.0, s);
     assert_eq!(c.dni, 0.0);
@@ -388,6 +390,157 @@ fn settlement_values_are_frozen() {
     assert!(GOLDEN.len() >= 12, "golden set incomplete:\n{out}");
 }
 
+// ── Trackers, back sides, nameplates ───────────────────────────────────────────────────────
+
+fn seville() -> Site {
+    Site::new(37.4, -6.0, 10.0).unwrap()
+}
+
+fn rows() -> pv::Rows {
+    pv::Rows::new(2.0, 5.0, 1.5).unwrap()
+}
+
+fn on(mount: impl Into<pv::Mount>) -> pv::Array {
+    pv::Array::new(mount, 10_000.0).unwrap()
+}
+
+fn behind_8_kw<const N: usize>(arrays: [pv::Array; N]) -> pv::System<N> {
+    pv::System::new(arrays, pv::Inverter::pvwatts(8_000.0, 0.96).unwrap())
+}
+
+#[test]
+fn a_tracker_faces_east_then_flat_then_west_and_turns_back_when_the_sun_is_low() {
+    let plain = pv::Tracker::new(0.0, 180.0, 60.0).unwrap();
+    let tracker = plain.with_backtracking(rows().gcr(), 0.0).unwrap();
+    let sun = |h| sun::position(seville(), at(2026, 6, 21, h, 25));
+    let (morning, noon, evening) =
+        (tracker.surface(sun(9)), tracker.surface(sun(12)), tracker.surface(sun(16)));
+    assert!((morning.azimuth_deg() - 90.0).abs() < 1e-9 && morning.tilt_deg() > 30.0, "{morning:?}");
+    assert!(noon.tilt_deg() < 2.0, "{noon:?}");
+    assert!((evening.azimuth_deg() - 270.0).abs() < 1e-9 && evening.tilt_deg() > 30.0, "{evening:?}");
+
+    // Backtracking keeps every row out of its neighbour's shade, where true tracking does not.
+    let sky = Components { ghi: 150.0, dni: 400.0, dhi: 80.0 };
+    let low = sun::position(seville(), at(2026, 6, 21, 5, 50));
+    let shaded = |t: pv::Tracker| pv::infinite_sheds(sky, low, t.surface(low), rows(), 0.2).front_shaded;
+    assert!(low.is_up() && shaded(plain) > 0.2, "{}", shaded(plain));
+    assert!(shaded(tracker) < 1e-9, "{}", shaded(tracker));
+    assert!(tracker.surface(low).tilt_deg() < plain.surface(low).tilt_deg());
+}
+
+#[test]
+fn each_array_uses_its_own_mount() {
+    let (roof, tracker) = (Surface::new(30.0, 180.0).unwrap(), pv::Tracker::new(0.0, 180.0, 60.0).unwrap());
+    let s = sun::position(seville(), at(2026, 6, 21, 8, 0));
+    let w = pv::Weather::from_ghi(450.0, 22.0, 2.0);
+    for grade in GRADES {
+        let mixed = behind_8_kw([on(roof), on(tracker)]).breakdown(s, w, grade);
+        let [r, t] = mixed.arrays;
+        assert_eq!((r.surface, t.surface), (roof, tracker.surface(s)));
+        assert_eq!([r], behind_8_kw([on(roof)]).breakdown(s, w, grade).arrays);
+        // A tracker is the fixed plane it stands at.
+        assert_eq!([t], behind_8_kw([on(tracker.surface(s))]).breakdown(s, w, grade).arrays);
+    }
+}
+
+#[test]
+fn the_back_adds_power_with_the_albedo_and_nothing_at_bifaciality_0() {
+    let s = sun::position(seville(), at(2026, 3, 20, 11, 0));
+    let w = pv::Weather::from_ghi(600.0, 18.0, 2.0);
+    let roof = on(Surface::new(25.0, 180.0).unwrap());
+    let power = |a: pv::Array, grade| behind_8_kw([a]).breakdown(s, w, grade);
+    for grade in GRADES {
+        let gain = |albedo: f64| {
+            let a = roof.with_albedo(albedo).unwrap();
+            power(a.with_bifacial(rows(), 0.7).unwrap(), grade).dc_w / power(a, grade).dc_w - 1.0
+        };
+        assert!((0.02..0.2).contains(&gain(0.2)), "{}", gain(0.2));
+        assert!(gain(0.6) > 2.0 * gain(0.2));
+        let none = power(roof.with_bifacial(rows(), 0.0).unwrap(), grade);
+        assert_eq!(none, power(roof, grade));
+        assert_eq!(none.ac_w.to_bits(), power(roof, grade).ac_w.to_bits());
+    }
+}
+
+#[test]
+fn a_horizon_hides_the_sun_from_the_back_too() {
+    // A summer morning north of east: the sun shines on the back of a south rack.
+    let s = sun::position(berlin(), at(2026, 6, 21, 4, 30));
+    let sky = Components { ghi: 200.0, dni: 450.0, dhi: 70.0 };
+    let w = pv::Weather::from_components(sky, 15.0, 1.0);
+    let rack = Surface::new(60.0, 180.0).unwrap();
+    let open = behind_8_kw([on(rack).with_bifacial(rows(), 0.7).unwrap()]);
+    let hidden = open.with_horizon(pv::Horizon::new(&[80.0; 36]).unwrap());
+    let back = |p: &pv::System| {
+        let [a] = p.breakdown(s, w, Grade::Settlement).arrays;
+        a.back_w_m2
+    };
+    let both = pv::infinite_sheds(sky, s, rack, rows(), 0.25).back;
+    assert!(both.beam > 50.0, "{both:?}");
+    assert!((back(&hidden) - 0.7 * (both.sky_diffuse + both.ground_diffuse)).abs() < 1e-9);
+    assert!(back(&open) > back(&hidden) + 20.0);
+}
+
+#[test]
+fn trackers_and_rows_keep_the_night_and_nan_policy() {
+    let tracker = pv::Tracker::new(5.0, 190.0, 55.0).unwrap().with_backtracking(0.4, 0.0).unwrap();
+    let plant = behind_8_kw([on(tracker).with_bifacial(rows(), 0.7).unwrap()]);
+    let sky = Components { ghi: 500.0, dni: 500.0, dhi: 200.0 };
+    let w = pv::Weather::from_ghi(500.0, 20.0, 2.0);
+    let sheds = |s, c| pv::infinite_sheds(c, s, Surface::new(25.0, 180.0).unwrap(), rows(), 0.2);
+
+    assert_eq!(tracker.rotation_deg(SunPosition::NIGHT), 0.0);
+    assert_eq!(sheds(SunPosition::NIGHT, sky).back.total(), 0.0);
+    assert!(tracker.rotation_deg(SunPosition::NAN).is_nan());
+    assert!(sheds(SunPosition::NAN, sky).back.total().is_nan());
+    let day = sun::position(seville(), at(2026, 3, 20, 11, 0));
+    for c in [
+        Components { ghi: f64::NAN, ..sky },
+        Components { dni: f64::NAN, ..sky },
+        Components { dhi: f64::NAN, ..sky },
+    ] {
+        assert!(sheds(day, c).back.total().is_nan(), "{c:?}");
+    }
+    for grade in GRADES {
+        assert_eq!(plant.ac_power(SunPosition::NIGHT, w, grade), 0.0);
+        assert!(plant.ac_power(SunPosition::NAN, w, grade).is_nan());
+        assert!(plant.ac_power(day, pv::Weather::from_ghi(f64::NAN, 20.0, 2.0), grade).is_nan());
+    }
+}
+
+#[test]
+fn what_cannot_be_built_or_fitted_is_refused() {
+    let says = |e: Error, words: &str| assert!(e.to_string().contains(words), "{e}");
+    says(pv::Tracker::new(-1.0, 180.0, 60.0).unwrap_err(), "axis_tilt_deg");
+    says(pv::Tracker::new(0.0, 360.0, 60.0).unwrap_err(), "axis_azimuth_deg");
+    says(pv::Tracker::new(0.0, 180.0, 0.0).unwrap_err(), "max_angle_deg");
+    let tracker = pv::Tracker::new(0.0, 180.0, 60.0).unwrap();
+    says(tracker.with_backtracking(1.2, 0.0).unwrap_err(), "gcr");
+    says(tracker.with_backtracking(0.4, 90.0).unwrap_err(), "cross_axis_tilt_deg");
+    says(pv::Rows::new(6.0, 5.0, 1.5).unwrap_err(), "width_m");
+    says(pv::Rows::new(2.0, 5.0, 0.0).unwrap_err(), "height_m");
+    says(on(tracker).with_bifacial(rows(), 1.1).unwrap_err(), "bifaciality");
+
+    let bifacial = on(Surface::new(30.0, 180.0).unwrap()).with_bifacial(rows(), 0.7).unwrap();
+    for (array, what) in [(on(tracker), "tracker"), (bifacial, "bifacial")] {
+        says(behind_8_kw([array]).fit(&[], 0.0..=90.0, 90.0..=270.0).unwrap_err(), what);
+    }
+}
+
+#[test]
+fn a_nameplate_gives_a_curve_or_a_refusal_that_names_the_range() {
+    let curve = wind::PowerCurve::synthetic(3_050_000.0, 101.0, 25.0).unwrap();
+    assert!((2.0..3.0).contains(&curve.cut_in_m_s()), "{}", curve.cut_in_m_s());
+    assert_eq!((curve.power(25.0), curve.power(25.1), curve.power(1.0)), (3_050_000.0, 0.0, 0.0));
+    for (rated, rotor) in [(3_050_000.0, 50.0), (3_050_000.0, 250.0), (3_050.0, 101.0)] {
+        let e = wind::PowerCurve::synthetic(rated, rotor, 25.0).unwrap_err().to_string();
+        assert!(e.contains("specific power") && e.contains("[100, 1000]"), "{e}");
+    }
+    assert!(wind::PowerCurve::synthetic(3_050_000.0, 0.0, 25.0).is_err());
+    assert!(wind::PowerCurve::synthetic(3_050_000.0, 101.0, 8.0).is_err()); // stops before rated
+    assert!(wind::PowerCurve::synthetic(f64::NAN, 101.0, 25.0).is_err());
+}
+
 // ── Performance (release mode: `cargo test --release --test behaviour -- --ignored`) ───
 
 #[test]
@@ -420,15 +573,31 @@ fn a_year_of_quarter_hours_in_under_100_ms() {
         assert!(!interval || took.as_secs_f64() < 0.5);
         assert!(interval || took.as_secs_f64() < 0.1);
     }
+    // The forecast grade costs at most a quarter more than the settlement grade, sun included.
+    let mut best = [f64::INFINITY; 2];
+    for _ in 0..5 {
+        for (grade, best) in [Grade::Settlement, Grade::Forecast].into_iter().zip(&mut best) {
+            let start = std::time::Instant::now();
+            for q in 0..35_040 {
+                let s = sun::position(site, UtcTime::from_unix(1_767_225_600 + q * 900));
+                let w = pv::Weather::from_ghi(s.cos_zenith().max(0.0) * 700.0, 12.0, 2.0)
+                    .with_stability(Some(0.04));
+                std::hint::black_box(p.ac_power(s, w, grade));
+            }
+            *best = best.min(start.elapsed().as_secs_f64());
+        }
+    }
+    eprintln!("forecast / settlement: {:.3}", best[1] / best[0]);
+    assert!(best[1] <= 1.25 * best[0]);
     // The same two arrays at capacity 8: unused slots cost nothing.
     let wide = pv::System::<8>::from_slice(p.arrays(), *p.inverter())
         .unwrap()
         .with_horizon(pv::Horizon::new(&[3.0; 48]).unwrap());
     let suns: Vec<SunPosition> =
         (0..35_040).map(|q| sun::position(site, UtcTime::from_unix(1_767_225_600 + q * 900 + 450))).collect();
-    let (mut narrow_t, mut wide_t) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
-    for round in 0..2 {
-        for (plant_is_wide, total) in [(false, &mut narrow_t), (true, &mut wide_t)] {
+    let (mut narrow_s, mut wide_s) = (f64::INFINITY, f64::INFINITY);
+    for _ in 0..5 {
+        for (plant_is_wide, best) in [(false, &mut narrow_s), (true, &mut wide_s)] {
             let start = std::time::Instant::now();
             let mut e = 0.0;
             for &s in &suns {
@@ -440,13 +609,11 @@ fn a_year_of_quarter_hours_in_under_100_ms() {
                 };
             }
             std::hint::black_box(e);
-            if round == 1 {
-                *total = start.elapsed();
-            }
+            *best = best.min(start.elapsed().as_secs_f64());
         }
     }
-    eprintln!("two arrays: System<2> {narrow_t:?}, System<8>::from_slice {wide_t:?} per year");
-    assert!(wide_t.as_secs_f64() < 1.25 * narrow_t.as_secs_f64());
+    eprintln!("System<8>::from_slice / System<2>, two arrays: {:.3}", wide_s / narrow_s);
+    assert!(wide_s < 1.25 * narrow_s);
     // A turbine's year of one-minute speeds through a 22-point curve.
     let curve = turbine();
     let start = std::time::Instant::now();
@@ -527,7 +694,7 @@ fn a_year_of_quarter_hours_in_under_100_ms() {
     // The orientation fit on a year of clear-sky hours.
     let observations = clear_sky_year(&single(32.0, 205.0, 9_000.0), false);
     let start = std::time::Instant::now();
-    let fit = single(30.0, 180.0, 1_000.0).fit(&observations, 0.0..=90.0, 0.0..=359.9).unwrap();
+    let fit = single(30.0, 180.0, 1_000.0).fit(&observations, 0.0..=90.0, 0.0..=360.0).unwrap();
     let took = start.elapsed();
     eprintln!("fit: {} hours in {took:?}; {fit:?}", observations.len());
     assert!(took.as_secs_f64() < 1.0);
@@ -620,8 +787,7 @@ fn from_slice_equals_the_fixed_plant_bit_for_bit() {
                 );
                 let s = sun::position_during(site, a, b);
                 let clear = irradiance::clear_sky_ineichen(s, site, 3.0).ghi;
-                let w = pv::Weather::from_ghi(0.8 * clear, 8.0, 2.0)
-                    .with_clear_sky(clear, irradiance::Resolution::Hourly);
+                let w = pv::Weather::from_ghi(0.8 * clear, 8.0, 2.0).with_stability(Some(0.02));
                 for g in GRADES {
                     let got = r.breakdown(s, w, g);
                     let (ac, dc, used): (f64, f64, Vec<pv::ArrayBreakdown>) = match k {
@@ -698,7 +864,7 @@ fn the_night_sun_is_dark_and_the_unknown_sun_is_nan_everywhere() {
         .with_horizon(pv::Horizon::new(&[5.0; 8]).unwrap());
     let weather = [
         pv::Weather::from_ghi(600.0, 20.0, 2.0),
-        pv::Weather::from_ghi(600.0, 20.0, 2.0).with_clear_sky(800.0, irradiance::Resolution::Hourly),
+        pv::Weather::from_ghi(600.0, 20.0, 2.0).with_stability(Some(0.05)),
         pv::Weather::from_components(c, 20.0, 2.0),
     ];
     let values = |s: SunPosition| -> Vec<f64> {
@@ -708,6 +874,8 @@ fn the_night_sun_is_dark_and_the_unknown_sun_is_nan_everywhere() {
         v.extend(comp(irradiance::clear_sky_ineichen(s, site, 3.0)));
         v.extend(comp(irradiance::clear_sky_rest2(s, atmosphere)));
         v.extend(comp(irradiance::erbs(600.0, s)));
+        v.extend(comp(irradiance::dirint(600.0, s, None)));
+        v.extend(comp(irradiance::dirint(600.0, s, Some(0.05))));
         v.extend(comp(irradiance::engerer2(600.0, 800.0, s, irradiance::Resolution::Hourly)));
         v.extend(comp(irradiance::yang4(600.0, 800.0, s, 0.4)));
         for f in [irradiance::isotropic, irradiance::hay_davies, irradiance::hdkr, irradiance::perez] {
@@ -761,9 +929,9 @@ fn each_array_keeps_its_own_parameters() {
 // ── Grades ─────────────────────────────────────────────────────────────────────────────
 
 #[test]
-fn both_grades_run_perez_with_the_physical_modifier_today() {
+fn both_grades_run_perez_with_the_physical_modifier() {
     let s = sun::position(berlin(), at(2026, 6, 21, 7, 0));
-    let w = pv::Weather::from_ghi(400.0, 18.0, 2.0);
+    let w = pv::Weather::from_components(Components { ghi: 400.0, dni: 270.0, dhi: 244.0 }, 18.0, 2.0);
     let settlement = plant(35.0, 180.0).breakdown(s, w, Grade::Settlement);
     let forecast = plant(35.0, 180.0).breakdown(s, w, Grade::Forecast);
     assert_eq!(settlement, forecast);
@@ -1301,43 +1469,89 @@ fn hub_air_from_a_two_metre_forecast() {
     assert!(pressure_at_height(f64::NAN, 0.0, 100.0).is_nan());
 }
 
-// ── Engerer2 in the forecast grade ─────────────────────────────────────────────────────
+// ── DIRINT in the forecast grade ───────────────────────────────────────────────────────
 
 #[test]
-fn a_clear_sky_lets_the_forecast_grade_split_with_engerer2() {
+fn the_forecast_grade_splits_ghi_with_dirint() {
     let site = berlin();
     let plant = east_west();
     for (a, b) in
         [(at(2026, 6, 21, 10, 0), at(2026, 6, 21, 11, 0)), (at(2026, 6, 21, 2, 0), at(2026, 6, 21, 3, 0))]
     {
         let s = sun::position_during(site, a, b);
-        let clear = 0.6 * irradiance::clear_sky_ineichen(s, site, 3.0).ghi;
-        let ghi = 0.55 * clear;
-        let r = irradiance::Resolution::Hourly;
-        let weather = pv::Weather::from_ghi(ghi, 18.0, 3.0).with_clear_sky(clear, r);
-        let forecast = plant.breakdown(s, weather, Grade::Forecast);
-        assert_eq!(forecast.decomposition, pv::Decomposition::Engerer2(r));
-        // The same as splitting by hand and passing the components (while the sun is up).
-        let f = s.sunlit_fraction;
-        let c = irradiance::engerer2(ghi / f, clear / f, s, r);
-        let by_hand = Components { ghi: c.ghi * f, dni: c.dni * f, dhi: c.dhi * f };
-        let manual = plant.ac_power(s, pv::Weather::from_components(by_hand, 18.0, 3.0), Grade::Forecast);
-        assert!((forecast.ac_w - manual).abs() <= 1e-9 * manual, "{} {manual}", forecast.ac_w);
-        // Settlement ignores the clear sky: it stays Erbs, reproducible with pvlib.
-        let settlement = plant.breakdown(s, weather, Grade::Settlement);
-        assert_eq!(settlement.decomposition, pv::Decomposition::Erbs);
-        assert_eq!(
-            settlement.ac_w,
-            plant.ac_power(s, pv::Weather::from_ghi(ghi, 18.0, 3.0), Grade::Settlement)
-        );
+        let ghi = 0.55 * irradiance::clear_sky_ineichen(s, site, 3.0).ghi;
+        for stability in [None, Some(0.01), Some(0.2)] {
+            let weather = pv::Weather::from_ghi(ghi, 18.0, 3.0).with_stability(stability);
+            let forecast = plant.breakdown(s, weather, Grade::Forecast);
+            assert_eq!(forecast.decomposition, pv::Decomposition::Dirint);
+            // The same as splitting by hand and passing the components (while the sun is up).
+            let f = s.sunlit_fraction;
+            let c = irradiance::dirint(ghi / f, s, stability);
+            let by_hand = Components { ghi: c.ghi * f, dni: c.dni * f, dhi: c.dhi * f };
+            let manual = plant.ac_power(s, pv::Weather::from_components(by_hand, 18.0, 3.0), Grade::Forecast);
+            assert!((forecast.ac_w - manual).abs() <= 1e-9 * manual, "{} {manual}", forecast.ac_w);
+            // Settlement ignores the stability: it stays Erbs, reproducible with pvlib.
+            let settlement = plant.breakdown(s, weather, Grade::Settlement);
+            assert_eq!(settlement.decomposition, pv::Decomposition::Erbs);
+            let plain = plant.ac_power(s, pv::Weather::from_ghi(ghi, 18.0, 3.0), Grade::Settlement);
+            assert_eq!(settlement.ac_w.to_bits(), plain.to_bits());
+        }
     }
-    let given = pv::Weather::from_components(Components { ghi: 500.0, dni: 400.0, dhi: 200.0 }, 18.0, 3.0)
-        .with_clear_sky(800.0, irradiance::Resolution::Hourly);
+    let given = pv::Weather::from_components(Components { ghi: 500.0, dni: 400.0, dhi: 200.0 }, 18.0, 3.0);
     let s = sun::position(site, at(2026, 6, 21, 11, 0));
-    assert_eq!(plant.breakdown(s, given, Grade::Forecast).decomposition, pv::Decomposition::Given);
-    let night = sun::position(site, at(2026, 12, 21, 22, 0));
-    let w = pv::Weather::from_ghi(5.0, 1.0, 1.0).with_clear_sky(0.0, irradiance::Resolution::Hourly);
-    assert_eq!(plant.ac_power(night, w, Grade::Forecast), 0.0);
+    let b = plant.breakdown(s, given.with_stability(Some(0.1)), Grade::Forecast);
+    assert_eq!(b.decomposition, pv::Decomposition::Given);
+    assert_eq!(b, plant.breakdown(s, given, Grade::Forecast));
+}
+
+#[test]
+fn a_stability_index_skips_what_is_no_neighbour() {
+    let site = berlin();
+    let day = |hour, minute| sun::position(site, at(2026, 6, 21, hour, minute));
+    let (now, before, after) = ((600.0, day(10, 0)), (500.0, day(9, 0)), (300.0, day(11, 0)));
+    let index = irradiance::stability_index;
+    let (left, right) = (index(now, Some(before), None).unwrap(), index(now, None, Some(after)).unwrap());
+    let both = index(now, Some(before), Some(after)).unwrap();
+    assert!((both - (left + right) / 2.0).abs() < 1e-15);
+    // Unknown values, the night and a sun below 3° do not count.
+    let low = sun::position(site, at(2026, 6, 21, 3, 5));
+    assert!(low.is_up() && low.apparent_elevation_deg < 3.0, "{low:?}");
+    for none in [(f64::NAN, day(9, 0)), (500.0, SunPosition::NAN), (0.0, SunPosition::NIGHT), (10.0, low)] {
+        assert_eq!(index(now, Some(none), Some(after)), Some(right), "{none:?}");
+        assert_eq!(index(now, Some(none), None), None, "{none:?}");
+    }
+    assert!(index((f64::NAN, day(10, 0)), Some(before), Some(after)).unwrap().is_nan());
+    // An interval mean over the hour of sunrise counts as the light while the sun was up.
+    let whole = SunPosition { sunlit_fraction: 0.5, ..day(9, 0) };
+    assert_eq!(index(now, Some((250.0, whole)), None), Some(left));
+}
+
+#[test]
+fn dirint_follows_the_sky() {
+    let s = sun::position(berlin(), at(2026, 6, 21, 8, 0));
+    let split = |ghi, stability| irradiance::dirint(ghi, s, stability);
+    // Overcast: hardly any beam. Clear: mostly beam.
+    assert!(split(80.0, Some(0.0)).dni < 1.0);
+    let clear = split(620.0, Some(0.0));
+    assert!(clear.dhi < 0.35 * clear.ghi, "{clear:?}");
+    // Out of range stability is the nearest bin; more light than the sky holds still closes.
+    assert_eq!(split(500.0, Some(-1.0)), split(500.0, Some(0.0)));
+    assert_eq!(split(500.0, Some(7.0)), split(500.0, Some(1.0)));
+    let enhanced = split(1_500.0, None);
+    assert!((enhanced.dhi + enhanced.dni * s.cos_zenith() - 1_500.0).abs() < 1e-9);
+    assert!(split(f64::NAN, None).dni.is_nan() && split(500.0, Some(f64::NAN)).dni.is_nan());
+    assert_eq!(split(-3.0, None), Components { ghi: -3.0, dni: 0.0, dhi: -3.0 });
+}
+
+/// Papers cite the release they used.
+#[test]
+fn the_citation_file_names_this_version() {
+    let citation = include_str!("../CITATION.cff");
+    let line = concat!("version: ", env!("CARGO_PKG_VERSION"));
+    assert!(citation.lines().any(|l| l == line), "update CITATION.cff to `{line}` and its date-released");
+    let (minor, _) = env!("CARGO_PKG_VERSION").rsplit_once('.').unwrap();
+    let guide = include_str!("../site/content/docs/getting-started.md");
+    assert!(guide.contains(&format!("version = \"{minor}\"")), "getting-started.md names another version");
 }
 
 // ── Measured data: clear-sky detection, performance ratio, variability ──────────────────
@@ -1524,6 +1738,37 @@ fn fit_finds_an_orientation_across_north() {
         assert_fit(fit, tilt, azimuth, 6_000.0);
         assert!(fit.rmse_w < 1.0, "{fit:?}");
     }
+}
+
+/// The angle between two planes' normals, degrees: what a wrong azimuth is worth.
+fn between(a: Surface, b: Surface) -> f64 {
+    let (ta, tb) = (a.tilt_deg().to_radians(), b.tilt_deg().to_radians());
+    let turn = (a.azimuth_deg() - b.azimuth_deg()).to_radians();
+    (ta.cos() * tb.cos() + ta.sin() * tb.sin() * turn.cos()).clamp(-1.0, 1.0).acos().to_degrees()
+}
+
+#[test]
+fn fit_finds_every_roof_on_the_full_circle() {
+    let guess = single(30.0, 180.0, 1_000.0);
+    // Every fifth hour is plenty and keeps the grid of roofs quick.
+    for tilt in [0.0, 1.0, 3.0, 5.0, 12.0, 30.0, 60.0] {
+        for azimuth in [0.0, 3.0, 47.0, 90.0, 171.3, 200.0, 299.0, 340.0, 355.0, 359.6] {
+            let truth = single(tilt, azimuth, 6_000.0);
+            let observations: Vec<_> = clear_sky_year(&truth, false).into_iter().step_by(5).collect();
+            let fit = guess.fit(&observations, 0.0..=90.0, 0.0..=360.0).unwrap();
+            let truth = Surface::new(tilt, azimuth).unwrap();
+            assert!((fit.surface.tilt_deg() - tilt).abs() <= 0.2, "{tilt}/{azimuth}: {fit:?}");
+            assert!((fit.p_dc0_w / 6_000.0 - 1.0).abs() <= 2e-3, "{tilt}/{azimuth}: {fit:?}");
+            assert!(between(fit.surface, truth) <= 0.2, "{tilt}/{azimuth}: {fit:?}");
+        }
+    }
+}
+
+#[test]
+fn fit_stays_inside_a_partial_range() {
+    let observations = clear_sky_year(&single(30.0, 200.0, 6_000.0), false);
+    let fit = single(30.0, 180.0, 1_000.0).fit(&observations, 35.0..=60.0, 90.0..=180.0).unwrap();
+    assert_eq!((fit.surface.tilt_deg(), fit.surface.azimuth_deg()), (35.0, 180.0), "{fit:?}");
 }
 
 #[test]

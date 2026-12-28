@@ -24,11 +24,18 @@ def forecast(times: pd.DatetimeIndex, ghi: npt.NDArray[np.float64]) -> pd.DataFr
     tilt: float = fit.surface.tilt_deg
     curve = wind.PowerCurve([3.0, 12.0], [0.0, 2e6], cut_in_m_s=3.0, cut_out_m_s=25.0)
     mean: float = curve.interval_mean([8.0, 9.0], averaging="mean_of_curve")
-    _ = (found.alpha, tilt, mean)
+    rows = pv.Rows(2.0, 5.0, 1.5)
+    tracker = pv.Tracker(backtracking=(rows.gcr, 0.0))
+    array = pv.Array(tracker, 9_000.0, bifacial=(rows, 0.7))
+    mount: rn.Surface | pv.Tracker = array.mount
+    back: npt.NDArray[np.float64] = pv.infinite_sheds(clear, sun, mount, rows).back.total
+    synthetic: wind.PowerCurve = wind.PowerCurve.synthetic(3.05e6, 101.0)
+    _ = (found.alpha, tilt, mean, back, synthetic)
 
     plant.ac_power(sun, ghi=ghi, t_air_c=20.0, wind_m_s=2.0, grade="best")  # type: ignore[arg-type]
     irradiance.engerer2(ghi, ghi, sun, resolution="2min")  # type: ignore[arg-type]
     curve.interval_mean([8.0], averaging="mean")  # type: ignore[arg-type]
     rn.Site("52.52", 13.40)  # type: ignore[arg-type]
     plant.ac_power(sun, ghi=ghi)  # type: ignore[call-arg]
+    pv.Array(35.0, 9_000.0)  # type: ignore[arg-type]
     return breakdown.to_pandas()

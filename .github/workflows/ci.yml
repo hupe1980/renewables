@@ -108,11 +108,11 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Regenerate
-        run: for s in spa_tables solar_position irradiance pv system p2 wind separation_qc measured_data; do uv run -q tools/oracle/$s.py; done
-      # The SPA tables byte for byte; the fixtures with every flag, count and header equal and
+        run: for s in spa_tables dirint solar_position irradiance pv system tracking p2 wind synthetic_curve separation_qc measured_data; do uv run -q tools/oracle/$s.py; done
+      # The generated tables byte for byte; the fixtures with every flag, count and header equal and
       # floats within 1e-12 relative (NumPy's last digits differ between platforms).
       - name: No difference
         run: |
-          changes="$(git status --porcelain -- src/sun/spa_tables.rs)"
+          changes="$(git status --porcelain -- src/sun/spa_tables.rs src/dirint_table.rs src/synthetic_curve_table.rs)"
           if [ -n "$changes" ]; then echo "$changes"; exit 1; fi
           python3 tools/oracle/unchanged.py

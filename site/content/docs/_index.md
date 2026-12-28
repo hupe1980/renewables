@@ -1,6 +1,6 @@
 +++
 title = "Documentation"
-description = "Guides for computing PV power in Rust with renewables: getting started, the physics of the model chain, conventions, weather input, pvlib equivalents, verification and status."
+description = "Guides to computing PV and wind power with renewables in Rust and Python: getting started, the models, their accuracy, weather input and pvlib equivalents."
 sort_by = "weight"
 template = "section.html"
 page_template = "page.html"

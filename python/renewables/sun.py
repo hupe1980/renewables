@@ -109,6 +109,11 @@ class SolarPosition:
         return out(self._native.column("solar_time_h"))
 
     @property
+    def pressure_pa(self) -> FloatArray:
+        """Air pressure at the site, Pa, as used for the refraction."""
+        return out(self._native.column("pressure_pa"))
+
+    @property
     def is_up(self) -> BoolArray:
         return self.apparent_elevation_deg > 0.0
 
@@ -123,6 +128,7 @@ class SolarPosition:
             "dni_extra_w_m2",
             "sunlit_fraction",
             "solar_time_h",
+            "pressure_pa",
         )
         return frame({n: getattr(self, n) for n in names}, self.times)
 
@@ -140,8 +146,8 @@ def position(
     """The sun at each time (pvlib's `spa_python`, to 5e-11°).
 
     With `interval` (`'1h'`, `'15min'`, a `timedelta`), each time labels the interval it
-    ends (`label='end'`: Open-Meteo, ERA5) or starts, and the position is the interval's
-    irradiance-weighted mean: right for hourly means, including the hour of sunrise.
+    ends (`label='end'`: Open-Meteo, ERA5) or starts, and the position is the middle of the
+    interval's sunlit part: right for hourly means, including the hour of sunrise.
     `pressure_pa`, `temperature_c` and `delta_t_s` (instants only) default to the standard
     atmosphere at the site's altitude, 12 °C and ΔT by Espenak and Meeus.
     """
@@ -160,9 +166,9 @@ def position(
     return SolarPosition(native)
 
 
-def incidence_deg(sun: SolarPosition, surface: _native.Surface) -> FloatArray:
-    """Angle between the sun and the plane's normal."""
-    return out(_native.incidence_deg(sun._native, surface))
+def incidence_deg(sun: SolarPosition, mount: _native.Surface | _native.Tracker) -> FloatArray:
+    """Angle between the sun and the normal of a plane, or of a tracker as it turns."""
+    return out(_native.incidence_deg(sun._native, mount))
 
 
 def from_angles(
@@ -177,7 +183,8 @@ def from_angles(
     """The sun at instants from angles computed elsewhere (pvlib's `solarposition`).
 
     Solar time comes from the times, and so does the extraterrestrial irradiance unless
-    given. Without `zenith_deg` the geometric zenith is taken as the apparent one.
+    given; the pressure comes from the site's altitude. Without `zenith_deg`
+    the geometric zenith is taken as the apparent one.
     """
     t = times_ns(times)
     n = len(t)

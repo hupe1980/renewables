@@ -2,14 +2,15 @@
 
 What a PV plant or a wind turbine produces from the weather, in Python, backed by a Rust
 core. Every model equals its reference implementation (pvlib-python, bsrn, pvanalytics,
-windpowerlib, OpenOA), checked against committed fixtures on every build.
+windpowerlib, OpenOA, RESKit), checked against committed fixtures on every build.
 
 - **PV:** NREL SPA sun position, also as interval means; Ineichen and REST2 clear sky;
-  Erbs, Engerer2 and YANG4 decomposition; Perez transposition; cell temperature; PVWatts
-  with up to eight arrays on one inverter, a horizon and an export limit.
+  Erbs, DIRINT, Engerer2 and YANG4 decomposition; Perez transposition; cell temperature; PVWatts
+  with up to eight arrays on one inverter, single-axis trackers, bifacial modules, a horizon and
+  an export limit.
 - **Measured data:** BSRN quality control, clear-sky detection, the plant's orientation
   and kWp fitted to its meter, the performance ratio, the variability index.
-- **Wind:** power curves with cut-in and cut-out, density correction, the wind at hub
+- **Wind:** power curves with cut-in and cut-out, synthetic curves from the nameplate, density correction, the wind at hub
   height, IEC air density.
 
 numpy in, numpy out; every result has `.to_pandas()`. Typed, picklable, with the GIL

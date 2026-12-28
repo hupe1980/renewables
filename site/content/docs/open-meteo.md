@@ -20,7 +20,7 @@ https://api.open-meteo.com/v1/forecast?latitude=52.52&longitude=13.40
 | Field | Meaning | renewables input |
 |---|---|---|
 | `shortwave_radiation` | GHI, W/m², **mean over the preceding hour** (or 15 minutes with `minutely_15`) | `pv::Weather::from_ghi` |
-| `direct_normal_irradiance`, `diffuse_radiation` | DNI and DHI, W/m², same interval | `pv::Weather::from_components` (skips Erbs) |
+| `direct_normal_irradiance`, `diffuse_radiation` | DNI and DHI, W/m², same interval | `pv::Weather::from_components` (skips the decomposition) |
 | `temperature_2m` | air temperature at 2 m, °C, instant | `t_air_c` |
 | `wind_speed_10m` | wind at 10 m, **km/h unless `wind_speed_unit=ms`** | `wind_m_s` |
 | `time` | the **end** of the interval; with `timeformat=unixtime` seconds since 1970 in UTC | `UtcTime::from_unix` |
@@ -73,9 +73,9 @@ one-minute simulation.
 - **Wind** at 10 m is faster than at the modules; Faiman's coefficients were fitted near the
   module. The error is small next to the irradiance's; do not reduce the wind unless you
   have measurements.
-- **GHI only?** Then `Weather::from_ghi` and the grade's decomposition (Erbs) split it. Add
-  a clear-sky GHI with `.with_clear_sky(clear, Resolution::FifteenMinutes)` and the forecast
-  grade uses Engerer2 ([Engerer2 and quality control](@/docs/irradiance-quality.md)). When
+- **GHI only?** Then `Weather::from_ghi` splits it, with DIRINT in the forecast grade. Give it
+  the values before and after with `.with_stability(…)`
+  ([Decomposition](@/docs/irradiance-quality.md#dirint-the-forecast-grade)). When
   DNI and DHI are available from the same model run, they are better than any
   decomposition.
 - **Wind turbines** need `wind_speed_100m` (or 80 m, 120 m), `temperature_2m`,

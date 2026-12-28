@@ -12,9 +12,13 @@ compile_error!("renewables needs float math: enable the `std` feature (default) 
 #[cfg(all(feature = "std", feature = "libm"))]
 use libm as _;
 
+#[rustfmt::skip]
+mod dirint_table;
 mod error;
 mod math;
 mod site;
+#[rustfmt::skip]
+mod synthetic_curve_table;
 mod time;
 
 pub mod atmosphere;

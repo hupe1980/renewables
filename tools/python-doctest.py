@@ -1,11 +1,11 @@
-"""Runs every Python example of the site's Python page and the package's README."""
+"""Runs every Python example of the site and the package's README."""
 
 import re
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PAGES = [ROOT / "site/content/docs/python.md", ROOT / "python/README.md"]
+PAGES = [*sorted((ROOT / "site/content/docs").glob("*.md")), ROOT / "python/README.md"]
 BLOCK = re.compile(r"^```python\n(.*?)^```", re.S | re.M)
 
 count = 0

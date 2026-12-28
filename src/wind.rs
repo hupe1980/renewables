@@ -1,11 +1,12 @@
-//! Wind turbines: the power curve, interval means, and the density-normalised wind speed.
+//! Wind turbines: published and synthetic power curves, interval means, and the
+//! density-normalised wind speed.
 //!
 //! A [`PowerCurve`] is the turbine's published table of wind speed against electrical
 //! power, read by linear interpolation between its points, with an explicit cut-in and
 //! cut-out, for forecasts and plausibility checks. The `P_theo` of a Redispatch lost-energy
 //! claim is a rule both parties reproduce to the last digit, in exact decimals: use
-//! [`bilarem::wind::CertifiedCurve`](https://docs.rs/bilarem/latest/bilarem/wind/struct.CertifiedCurve.html), fed with the hub-height wind speed from
-//! [`speed_at_height`].
+//! [`bilarem::wind::CertifiedCurve`](https://docs.rs/bilarem/latest/bilarem/wind/struct.CertifiedCurve.html),
+//! fed with the hub-height wind speed from [`speed_at_height`].
 //!
 //! ```
 //! use renewables::wind::{Averaging, PowerCurve};
@@ -33,7 +34,8 @@
 //! ```
 
 use crate::Error;
-use crate::math::{ln, powf};
+use crate::math::{exp, ln, powf};
+use crate::synthetic_curve_table::SYNTHETIC_CURVE;
 
 /// A turbine's power curve: published points of wind speed (m/s) and electrical power
 /// (W), a cut-in and a cut-out speed.
@@ -373,6 +375,47 @@ pub fn normalise_wind_speed(wind_m_s: f64, density_kg_m3: f64, reference_kg_m3: 
         return f64::NAN;
     }
     wind_m_s * powf(density_kg_m3 / reference_kg_m3, 1.0 / 3.0)
+}
+
+/// The points of [`PowerCurve::synthetic`]: 0 to 100 % of the rated power, and the cut-out.
+const SYNTHETIC_POINTS: usize = SYNTHETIC_CURVE.len() + 1;
+
+impl PowerCurve<[(f64, f64); SYNTHETIC_POINTS]> {
+    /// A typical curve for a turbine known only by its nameplate: rated power in W, rotor
+    /// diameter in m and cut-out speed in m/s (Ryberg et al. 2019, as RESKit's
+    /// `PowerCurve.from_specific_power`). It rises from the speed at which such turbines start.
+    ///
+    /// **For forecasts over many turbines, never for settlement.** Against 34 published NREL
+    /// curves the model was not fitted to, the yearly energy at a mean wind of 7.5 m/s was off by
+    /// 2.6 % on average and 5.3 % at worst; at 6 m/s by 3.9 % and 8.3 %. Use the maker's curve when
+    /// you have it.
+    ///
+    /// ```
+    /// use renewables::wind::PowerCurve;
+    /// let curve = PowerCurve::synthetic(3_050_000.0, 101.0, 25.0)?; // an E-101
+    /// assert_eq!(curve.power(20.0), 3_050_000.0);
+    /// assert!((curve.power(8.0) / 1_200_000.0 - 1.0).abs() < 0.1); // the maker says 1,200 kW
+    /// # Ok::<(), renewables::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// When a value is not finite, when the specific power (rated power over rotor area) is
+    /// outside 100 to 1,000 W/m², or when the cut-out is not above the speed at which the
+    /// curve reaches its rated power.
+    pub fn synthetic(rated_w: f64, rotor_diameter_m: f64, cut_out_m_s: f64) -> Result<Self, Error> {
+        finite("rated_w", rated_w)?;
+        finite("rotor_diameter_m", rotor_diameter_m)?;
+        // RESKit's order of operations, so the numbers agree to the last digits.
+        let specific = rated_w / (rotor_diameter_m * rotor_diameter_m) / core::f64::consts::PI * 4.0;
+        crate::error::check("specific power (W per m² of rotor)", specific, 100.0, 1_000.0)?;
+        let mut points = [(cut_out_m_s, rated_w); SYNTHETIC_POINTS];
+        for (point, &(load, constant, scale)) in points.iter_mut().zip(&SYNTHETIC_CURVE) {
+            *point = (exp(constant + scale * ln(specific)), load * rated_w);
+        }
+        let start = points.first().map_or(f64::NAN, |p| p.0);
+        Self::new(points, start, cut_out_m_s)
+    }
 }
 
 /// The arithmetic mean `sum / n`; when the sum overflows (values near `f64::MAX`), the

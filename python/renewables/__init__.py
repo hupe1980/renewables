@@ -1,5 +1,5 @@
 """PV and wind power from weather and plant data, checked against pvlib, bsrn, pvanalytics,
-windpowerlib and OpenOA. numpy in, numpy out; every result has `.to_pandas()`."""
+windpowerlib, OpenOA and RESKit. numpy in, numpy out; every result has `.to_pandas()`."""
 
 from . import atmosphere, irradiance, pv, quality, sun, wind
 from ._native import Error, Site, Surface, __version__

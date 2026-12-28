@@ -1,8 +1,8 @@
 # /// script
-# requires-python = ">=3.11"
-# dependencies = ["windpowerlib==0.2.2", "openoa==3.2"]
+# requires-python = ">=3.11,<3.14"
+# dependencies = ["windpowerlib==0.2.2", "openoa==3.3.1"]
 # [tool.uv]
-# exclude-newer = "2026-12-01T00:00:00Z"
+# exclude-newer = "2026-12-28T00:00:00Z"
 # ///
 """Wind references: windpowerlib's power curve, OpenOA's IEC air density and normalised speed.
 

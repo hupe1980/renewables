@@ -33,6 +33,9 @@ pub struct SunPosition {
     /// By Ridley et al. (2010)'s equation of time ([`solar_time_h`]), as the Engerer2
     /// decomposition was fitted with.
     pub solar_time_h: f64,
+    /// Air pressure at the site in Pa, as used for the refraction: how much air the light
+    /// crosses ([`irradiance::dirint`]).
+    pub pressure_pa: f64,
 }
 
 impl SunPosition {
@@ -47,6 +50,7 @@ impl SunPosition {
         dni_extra_w_m2: irradiance::SOLAR_CONSTANT_W_M2,
         sunlit_fraction: 0.0,
         solar_time_h: 0.0,
+        pressure_pa: 101_325.0,
     };
 
     /// The sun is unknown: every field NaN, so every function that depends on it returns
@@ -58,6 +62,7 @@ impl SunPosition {
         dni_extra_w_m2: f64::NAN,
         sunlit_fraction: f64::NAN,
         solar_time_h: f64::NAN,
+        pressure_pa: f64::NAN,
     };
 
     /// Apparent zenith angle, degrees: `90 − apparent_elevation_deg`.
@@ -134,6 +139,7 @@ pub fn position_with(site: Site, t: UtcTime, atmosphere: Atmosphere, delta_t_s: 
         dni_extra_w_m2: irradiance::extraterrestrial(t),
         sunlit_fraction,
         solar_time_h: solar_time_h(t, site.longitude_deg()),
+        pressure_pa: atmosphere.pressure_pa,
     }
 }
 
@@ -250,7 +256,7 @@ pub fn solar_time_h(t: UtcTime, longitude_deg: f64) -> f64 {
 
 /// ΔT = TT − UT in seconds for the instant's UTC year and month, by the Espenak and Meeus
 /// polynomials (pvlib's `spa.calculate_deltat`), published in 2006: 75.4 s for mid-2026,
-/// where the observed value is about 69 s (the difference moves the sun by under 0.03°).
+/// where the observed value is about 69 s (the difference moves the sun by about 0.0001°).
 /// An extrapolation outside 1620 to 2050, and not intended before −1999 or after 3000.
 /// For an observed value, use [`position_with`].
 #[must_use]

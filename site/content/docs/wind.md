@@ -1,6 +1,6 @@
 +++
 title = "Wind power curves"
-description = "Wind power in Rust: the published power curve (linear, cut-in, cut-out, quarter-hour means), a forecast's wind taken to hub height, hub air density and the density-corrected curve, checked against windpowerlib and OpenOA."
+description = "Wind power curves in Rust and Python: published or synthetic from rated power and rotor, density-corrected, with the wind taken to hub height."
 weight = 38
 +++
 
@@ -74,6 +74,37 @@ assert!(b < a);
 # Ok::<(), renewables::Error>(())
 ```
 
+## A turbine without a curve
+
+For a register entry with only the rated power and the rotor diameter,
+`PowerCurve::synthetic` builds a typical curve (Ryberg et al. 2019, as RESKit):
+
+```rust,hide_lines=7
+use renewables::wind::PowerCurve;
+
+let curve = PowerCurve::synthetic(3_050_000.0, 101.0, 25.0)?; // W, m, cut-out in m/s
+assert_eq!(curve.power(20.0), 3_050_000.0);
+assert!(curve.power(8.0) > 1_000_000.0 && curve.power(8.0) < 1_300_000.0);
+assert!(PowerCurve::synthetic(3_050.0, 101.0, 25.0).is_err()); // kW passed as W: refused
+# Ok::<(), renewables::Error>(())
+```
+
+It depends on one number, the rated power per m² of rotor, and accepts 100 to 1,000 W/m².
+
+**Use it to forecast many turbines at once, never to settle.** Against the 34 curves of NREL's
+[turbine-models](https://github.com/NREL/turbine-models), which it was not fitted to, the energy
+of a year (Rayleigh-distributed wind) is off by:
+
+| Mean wind | Mean error | Worst | Bias |
+|---|---|---|---|
+| 6 m/s | 3.9 % | 8.3 % | +1.9 % |
+| 7.5 m/s | 2.6 % | 5.3 % | +1.0 % |
+| 9 m/s | 1.8 % | 3.6 % | +0.6 % |
+
+Many of the 34 are design studies, not machines you can buy. `just validate` reproduces the
+table. The curve holds for one turbine in clean air at sea-level density: wakes, losses and
+availability come on top.
+
 ## Refused curves
 
 `PowerCurve::new` refuses a curve with fewer than two points, a speed that is
@@ -142,7 +173,7 @@ above the last scaled point the turbine stays at the last point's power. It is f
 forecasts and plausibility only: a lost-energy claim reads the certified curve as
 published, in bilarem.
 
-## Compared with windpowerlib and OpenOA
+## Compared with windpowerlib, OpenOA and RESKit
 
 | Reference | renewables | Why |
 |---|---|---|
@@ -153,5 +184,6 @@ published, in bilarem.
 | windpowerlib `power_curve_density_correction`: 0 outside the scaled table | 0 outside your cut-in and cut-out, the last power above the last scaled point | a dense-air curve ends early; the turbine does not stop there |
 | windpowerlib `logarithmic_profile` raises when the obstacle is too high, and turns negative below the roughness length | NaN, and 0 | physics never raises; calm is 0 m/s |
 | windpowerlib `density.ideal_gas(pressure, …, temperature in K)` | `pressure_at_height`, then `air_density` with humidity | one density function, humid air included |
+| RESKit `from_capacity_and_rotor_diam` ignores its `cutout` | the cut-out is required and used | RESKit's `from_specific_power` is the reference |
 
-Every row of the windpowerlib 0.2.2 and OpenOA 3.2 fixtures matches to 1e-12 relative.
+Every row of the windpowerlib 0.2.2, OpenOA 3.3.1 and RESKit 0.5.0 fixtures matches to 1e-12 relative.

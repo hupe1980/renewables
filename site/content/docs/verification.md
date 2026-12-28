@@ -1,14 +1,15 @@
 +++
 title = "Verification"
-description = "How renewables is checked: pvlib, windpowerlib, OpenOA, bsrn and pvanalytics fixtures, the SPA test case, property tests, golden values."
+description = "How renewables is checked: pvlib, windpowerlib, OpenOA, bsrn, pvanalytics and RESKit fixtures, the SPA test case, property tests, golden values."
 weight = 50
 +++
 
 ## Reference fixtures
 
-`tools/oracle/*.py` are self-contained `uv` scripts pinned to `pvlib==0.16.1`,
-`windpowerlib==0.2.2`, `openoa==3.2`, `bsrn==0.2.1` and `pvanalytics==0.2.2` (and a package index date, so NumPy
-and pandas cannot drift). They write `tests/fixtures/<library>-<version>/*.csv`, which are committed;
+`tools/oracle/*.py` are self-contained `uv` scripts pinned to `pvlib==0.16.2`,
+`windpowerlib==0.2.2`, `openoa==3.3.1`, `bsrn==0.2.1` and `pvanalytics==0.2.2` (and a package index date, so NumPy
+and pandas cannot drift). RESKit 0.5.0 needs GDAL to install, so its script loads the one source
+file it needs from a pinned commit and checks its SHA-256 before running it. They write `tests/fixtures/<library>-<version>/*.csv`, which are committed;
 `cargo test` reads them with no Python. Each file's first line states the reference
 library and version, the tolerance and the row count;
 the test suite holds the ceiling for each, so a loosened, re-versioned or truncated
@@ -23,14 +24,18 @@ between platforms (up to 3e-13).
 | extraterrestrial | 1,256 | 1e-12 relative | — |
 | Haurwitz | 12 | 1e-12 relative | — |
 | Erbs (incl. negative GHI, GHI above extraterrestrial, zenith past 87°) | 648 | 1e-12 relative | — |
+| DIRINT (all 252 bins of the table; both neighbours, one, none; two pressures) | 282 | 1e-11 relative | — |
 | angle of incidence | 560 | 1e-9 | — |
 | isotropic, Hay–Davies, HDKR, beam, ground (incl. components that do not close) | 700 | 1e-12 relative | — |
 | Ross, Faiman | 288 | 1e-12 relative | — |
 | PVWatts DC (with and without Marion) | 96 | 1e-12 relative | — |
 | PVWatts inverter (incl. negative and zero DC, clipping) | 60 | 1e-12 relative | — |
 | PVWatts losses | 5 | 1e-12 relative | — |
-| the whole `System` chain, both grades, 5 plants, 4 weathers | 736 | 1e-9 relative | 2.5e-9 W |
-| two arrays on one inverter, both grades | 312 | 1e-9 relative | 9e-10 W |
+| the whole `System` chain, 5 plants, 4 weathers, each grade | 2 × 736 | 1e-9 relative | 2.5e-9 W |
+| two arrays on one inverter, each grade | 2 × 312 | 1e-9 relative | 9e-10 W |
+| single-axis trackers (nine axes in all quadrants, with and without backtracking and slope) | 1,008 | 1e-9° | — |
+| both sides of long rows (five layouts, five planes, front and back shade, low sun) | 500 | 1e-9 relative | — |
+| the `System` chain on a backtracking tracker, with and without a back side, each grade | 576 | 1e-9 relative | — |
 | Perez 1990 with components (overcast to clear bins, zero DHI, low sun) | 1,344 | 1e-12 relative | — |
 | Ineichen (3 altitudes, 5 turbidities) | 540 | 1e-12 relative | — |
 | Kasten–Young and absolute airmass | 51 | 1e-12 relative | — |
@@ -39,6 +44,7 @@ between platforms (up to 3e-13).
 | IEC humid air density (OpenOA; −40 to 40 °C, 70 to 105 kPa, dry to saturated) | 120 | 1e-12 relative | — |
 | density-normalised wind speed (OpenOA) | 25 | 1e-12 relative | — |
 | density-corrected power curve (windpowerlib, Svenningsen; three curves, 0.9 to 1.6 kg/m³) | 4,592 | 1e-12 relative | — |
+| synthetic power curve (RESKit; eight turbines from 101 to 999 W/m²) | 415 | 1e-12 relative | — |
 | wind at hub height (windpowerlib; log law with roughness and obstacles, power law) | 500 | 1e-12 relative | — |
 | hub temperature and dry-air density (windpowerlib `linear_gradient`, `ideal_gas`) | 48 | 1e-12 relative | — |
 | Engerer2 (bsrn; six resolutions, four sites, four days, overcast to cloud enhancement, negative GHI) | 3,456 | 1e-9 W/m² | 4e-13 W/m² (0 with std) |
@@ -51,7 +57,7 @@ between platforms (up to 3e-13).
 | performance ratio (plain, same-data and typical-year corrected) and variability index (pvanalytics, pvlib `pvwatts_dc`; five series) | 3,479 | 1e-12 relative | — |
 | orientation and kWp fit (pvanalytics `infer_orientation_fit_pvwatts`; seven plants: east, west, steep, flat, clipped, a 2 % ripple) | 804 | 0.1°, 0.1 % and never further from the truth than pvanalytics | exact; pvanalytics up to 1° off |
 
-41,617 rows in all. The same fixtures pass with the `libm` math path. A fixture file the
+45,446 rows in all. The same fixtures pass with the `libm` math path. A fixture file the
 test suite does not list fails the tests.
 
 ## Where renewables differs from the references
@@ -59,11 +65,12 @@ test suite does not list fails the tests.
 | Reference | renewables | Why |
 |---|---|---|
 | Night rows may carry diffuse light from bad data (`erbs` sets DHI = GHI; bsrn's `engerer2_separation` too) | 0 | Night policy |
-| `haurwitz` gives 0 for a NaN zenith | NaN | NaN is never hidden |
 | `perez` gives NaN for a daytime sky with DHI = DNI = 0, and 0 for a NaN airmass | 0, and NaN | A dark sky is dark; NaN is never hidden |
 | `spa_python` defaults ΔT to 67 s for every date | ΔT from `sun::delta_t` (pvlib's `calculate_deltat`) | tracks ΔT across centuries (fixtures from 1700 to 2100); `position_with` takes an observed value |
 | `ross(poa_global, temp_air, noct)` | `ross(poa_w_m2, t_air_c, noct_c)` | Same order; units in the names |
 | `ModelChain` infers models from parameters | `Grade` names the set | No inference |
+| `singleaxis` gives NaN when the sun is down | rotation 0 | Night policy |
+| `infinite_sheds` sums the row's view of the ground over 20 rows on a 100-point grid | the exact integral of the same formula; the fixture integrates it with SciPy | the published result is within 0.2 % of GHI and is checked too |
 | windpowerlib `power_curve` is 0 outside the table | 0 below the cut-in and above the cut-out you state | the datasheet's limits, not the table's ends |
 | bsrn `qc` tests fail a NaN value silently | `quality::Level::Missing` | a missing value is not a bad one |
 | bsrn `engerer2_separation` takes times and a site and computes the sun itself | takes a `SunPosition` | one sun for the whole chain; the fixtures feed bsrn's zenith and E0n through it |
@@ -78,12 +85,19 @@ test suite does not list fails the tests.
 | pvlib `detect_clearsky` returns a new array | writes into a `&mut [bool]` you own | no allocation; a year of minutes in about 35 ms |
 | pvanalytics `infer_orientation_fit_pvwatts` fits tilt and azimuth by local least squares from a start, with its own PVWatts chain, and returns no size | `System::fit`: a deterministic coarse-to-fine grid with the plant's own chain; the kWp in closed form | no start to get stuck at; the same data gives the same answer; size comes with orientation |
 
+## Measurements
+
+Equal to the reference says nothing about right. `tests/measured.rs` runs the splits on a
+year of measured irradiance and fails if the forecast grade's stops beating the settlement
+grade's. `just validate` compares the synthetic wind curves with published ones
+([result](@/docs/wind.md#a-turbine-without-a-curve)). [Accuracy](@/docs/accuracy.md) has the results for ten stations.
+
 ## The interval sun
 
 `tests/interval.rs` drives a two-array plant with one-minute clear-sky weather for three
 sites and three seasons, averages the minutes to hours, and compares. With
 `sun::position_during` each day's energy is within 1 % of the one-minute reference (worst
-0.86 %), and no sunrise or sunset hour is lost; the remaining error of those hours comes
+0.86 %; 1.15 % in the forecast grade, whose split has steps), and no sunrise or sunset hour is lost; the remaining error of those hours comes
 from the chain's non-linearity at the low sun, which no single position removes.
 
 ## The SPA test case
@@ -100,7 +114,8 @@ terminates for any two instants. `UtcTime` never overflows (its midpoint is exac
 for `i64::MIN` and `i64::MAX` seconds). Engerer2 keeps DHI within [0, GHI] and DNI
 non-negative for any non-negative GHI; the density-corrected curve stays within
 [0, rated]. Clear-sky detection on any series and any limits either refuses with an
-`Error` or flags whole windows of at least three samples. A Cortex-M release build contains no panic
+`Error` or flags whole windows of at least three samples. A tracker never leaves its range, and
+rows never return more diffuse or reflected light than the sky and the ground send. A Cortex-M release build contains no panic
 symbols.
 
 ## Golden settlement values

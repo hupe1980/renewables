@@ -4,7 +4,11 @@ template = "index.html"
 
 [[extra.faq]]
 q = "How accurate is renewables compared with pvlib?"
-a = "Every model is checked against its reference on 41,617 committed rows (pvlib 0.16.1, bsrn 0.2.1, pvanalytics 0.2.2, windpowerlib 0.2.2, OpenOA 3.2): the sun position to 5e-11°, the plant chain to 3e-9 W, every quality and clear-sky flag exactly. CI regenerates the fixtures on every push: every flag identical, every number within 1e-12."
+a = "Every model is checked against its reference on 45,446 committed rows (pvlib 0.16.2, bsrn 0.2.1, pvanalytics 0.2.2, windpowerlib 0.2.2, OpenOA 3.3.1, RESKit 0.5.0): the sun position to 5e-11°, the plant chain to 3e-9 W, every quality and clear-sky flag exactly. CI regenerates the fixtures on every push: every flag identical, every number within 1e-12."
+
+[[extra.faq]]
+q = "How accurate is it compared with measurements?"
+a = "At ten German weather stations over three years, the forecast grade's hourly irradiance on a roof, computed from measured GHI alone, is within 5.0 % RMSE facing south, 5.7 % facing east and 6.2 % facing west (Erbs, pvlib's usual choice: 5.4, 7.1 and 7.9 %). The weather forecast's own error comes on top."
 
 [[extra.faq]]
 q = "Does it run on a microcontroller?"
@@ -19,8 +23,16 @@ q = "Does it handle east-west roofs and hourly forecasts?"
 a = "Yes. A pv::System takes several arrays behind one inverter, an optional horizon profile and an export limit; System::from_slice builds it from a list read at run time (1 to N planes, one type). For forecast values that are means over an interval, sun::position_during places the sun in the sunlit part of the interval, so the sunrise and sunset hours are not lost; a clear day's energy stays within 1 % of a one-minute simulation."
 
 [[extra.faq]]
+q = "Does it model trackers and bifacial modules?"
+a = "Yes. pv::Tracker is a single-axis tracker with backtracking, equal to pvlib's singleaxis to 1e-9°. Array::with_bifacial adds the light on the back of the modules from the rows' length, spacing, height and the ground's albedo, equal to pvlib's infinite_sheds. One plant can mix trackers and fixed roofs."
+
+[[extra.faq]]
+q = "What if I have no power curve for a wind turbine?"
+a = "PowerCurve::synthetic builds a typical one from rated power and rotor diameter, both in Germany's Marktstammdatenregister. Against 34 published NREL curves its yearly energy at a mean wind of 7.5 m/s was off by 2.6 % on average and 5.3 % at worst. It is for forecasts over many turbines, never for settlement."
+
+[[extra.faq]]
 q = "Which decomposition model does it use?"
-a = "Erbs when all you have is GHI, as pvlib does. With a clear-sky GHI, Engerer2 (Bright and Engerer 2019, one-minute to hourly coefficients) splits better: Weather::from_ghi(..).with_clear_sky(clear, resolution) makes the forecast grade use it, with the site's clear sky (Ineichen with a Linke turbidity, REST2 or the provider's), not Haurwitz; the settlement grade stays with Erbs. On one-minute data, yang4 splits better still, and clear_sky_rest2 gives the clear sky from aerosols and water vapour instead of one turbidity number."
+a = "DIRINT for forecasts and Erbs for settlement. DIRINT also reads the hours before and after, and had the lower error on east and west roofs at all ten German weather stations we tested. Erbs is the simplest to reproduce in pvlib, so the frozen settlement grade keeps it. Engerer2 and YANG4 (for one-minute data) are there as plain functions."
 
 [[extra.faq]]
 q = "Can it check measured irradiance?"
@@ -36,7 +48,7 @@ a = "Yes. wind::PowerCurve reads a published curve with an explicit cut-in and c
 
 [[extra.faq]]
 q = "How fast is it?"
-a = "About 1.4 microseconds per evaluation of a two-array plant, including the full NREL SPA sun position: a year of quarter hours in about 50 ms on a laptop (about 110 ms with interval-mean sun positions). A wind power curve reading takes about 3 nanoseconds."
+a = "About 1.2 microseconds per evaluation of a two-array plant, including the full NREL SPA sun position: a year of quarter hours in about 40 ms on a laptop (about 120 ms with interval-mean sun positions). A wind power curve reading takes about 3 nanoseconds."
 
 [[extra.faq]]
 q = "Is it a replacement for pvlib?"

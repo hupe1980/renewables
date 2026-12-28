@@ -146,7 +146,7 @@ impl Site {
 }
 
 /// A plane: tilt from horizontal and azimuth from north, clockwise, in degrees.
-#[pyclass(frozen, eq, module = "renewables")]
+#[pyclass(frozen, eq, from_py_object, module = "renewables")]
 #[derive(Clone, Copy, PartialEq)]
 struct Surface(renewables::Surface);
 
@@ -187,14 +187,15 @@ struct Sun {
     instants: bool,
 }
 
-/// The six stored columns of a `Sun`, in constructor order.
-const SUN_COLUMNS: [&str; 6] = [
+/// The seven stored columns of a `Sun`, in constructor order.
+const SUN_COLUMNS: [&str; 7] = [
     "apparent_elevation_deg",
     "elevation_deg",
     "azimuth_deg",
     "dni_extra_w_m2",
     "sunlit_fraction",
     "solar_time_h",
+    "pressure_pa",
 ];
 
 #[pymethods]
@@ -202,7 +203,7 @@ impl Sun {
     /// Rebuilds a `Sun` from its columns (what pickling stores); every column has one value
     /// per time and `sunlit_fraction` lies in [0, 1].
     #[new]
-    #[allow(clippy::too_many_arguments, reason = "the six columns")]
+    #[allow(clippy::too_many_arguments, reason = "the seven columns")]
     fn new(
         py: Python<'_>,
         site: &Site,
@@ -214,6 +215,7 @@ impl Sun {
         dni_extra_w_m2: &Bound<'_, PyAny>,
         sunlit_fraction: &Bound<'_, PyAny>,
         solar_time_h: &Bound<'_, PyAny>,
+        pressure_pa: &Bound<'_, PyAny>,
     ) -> PyResult<Self> {
         let times: Vec<i64> = read(py, times_ns)?;
         let given = [
@@ -223,8 +225,9 @@ impl Sun {
             dni_extra_w_m2,
             sunlit_fraction,
             solar_time_h,
+            pressure_pa,
         ];
-        let mut cols = Vec::with_capacity(6);
+        let mut cols = Vec::with_capacity(7);
         for (name, obj) in SUN_COLUMNS.iter().zip(given) {
             let v: Vec<f64> = read(py, obj)?;
             if v.len() != times.len() {
@@ -232,7 +235,7 @@ impl Sun {
             }
             cols.push(v);
         }
-        take!(cols; ae, e, az, dni, lit, st);
+        take!(cols; ae, e, az, dni, lit, st, p);
         if let Some(bad) = lit.iter().find(|f| !(f.is_nan() || (0.0..=1.0).contains(*f))) {
             return Err(refuse(format!("sunlit_fraction = {bad} is outside [0, 1]")));
         }
@@ -246,6 +249,7 @@ impl Sun {
                     dni_extra_w_m2: at(&dni),
                     sunlit_fraction: at(&lit),
                     solar_time_h: at(&st),
+                    pressure_pa: at(&p),
                 }
             })
             .collect();
@@ -261,13 +265,14 @@ impl Sun {
             me.times_ns.clone().into_pyobject(py)?,
             me.instants.into_pyobject(py)?.to_owned().into_any(),
         ];
-        let fields: [fn(&SunPosition) -> f64; 6] = [
+        let fields: [fn(&SunPosition) -> f64; 7] = [
             |s| s.apparent_elevation_deg,
             |s| s.elevation_deg,
             |s| s.azimuth_deg,
             |s| s.dni_extra_w_m2,
             |s| s.sunlit_fraction,
             |s| s.solar_time_h,
+            |s| s.pressure_pa,
         ];
         for f in fields {
             args.push(column(f).into_pyobject(py)?);
@@ -286,6 +291,7 @@ impl Sun {
                 s.dni_extra_w_m2,
                 s.sunlit_fraction,
                 s.solar_time_h,
+                s.pressure_pa,
             ]
             .map(f64::to_bits)
         };
@@ -328,6 +334,7 @@ impl Sun {
             "dni_extra_w_m2" => |s| s.dni_extra_w_m2,
             "sunlit_fraction" => |s| s.sunlit_fraction,
             "solar_time_h" => |s| s.solar_time_h,
+            "pressure_pa" => |s| s.pressure_pa,
             _ => return Err(refuse(format!("no column {name:?}"))),
         };
         let values: Vec<f64> = self.positions.iter().map(pick).collect();
@@ -408,7 +415,7 @@ fn sun_position(
 }
 
 /// A `Sun` at instants from given angles (pvlib's `solarposition`): solar time, and unless
-/// given extraterrestrial irradiance, from the times; without `zenith_deg` the geometric
+/// given extraterrestrial irradiance, from the times, the pressure from the altitude; without `zenith_deg` the geometric
 /// elevation is the apparent one.
 #[pyfunction]
 #[pyo3(signature = (site, times_ns, apparent_zenith_deg, azimuth_deg, zenith_deg = None, dni_extra_w_m2 = None))]
@@ -457,6 +464,7 @@ fn sun_from_angles(
                 dni_extra_w_m2: extra.as_deref().map_or_else(|| irradiance::extraterrestrial(t), at),
                 sunlit_fraction,
                 solar_time_h: sun::solar_time_h(t, site.longitude_deg()),
+                pressure_pa: atmosphere::pressure_at_altitude(site.altitude_m()),
             })
         })
         .collect::<PyResult<Vec<_>>>()?;
@@ -507,8 +515,9 @@ fn weighted_cell_temperature(
 
 /// Angle between the sun and the plane's normal, degrees.
 #[pyfunction]
-fn incidence_deg<'py>(py: Python<'py>, sun: &Sun, surface: &Surface) -> PyResult<Bound<'py, PyByteArray>> {
-    let v: Vec<f64> = sun.positions.iter().map(|&s| sun::incidence_deg(s, surface.0)).collect();
+fn incidence_deg<'py>(py: Python<'py>, sun: &Sun, mount: Mount) -> PyResult<Bound<'py, PyByteArray>> {
+    let mount = pv::Mount::from(mount);
+    let v: Vec<f64> = sun.positions.iter().map(|&s| sun::incidence_deg(s, mount.surface(s))).collect();
     floats_out(py, &v)
 }
 
@@ -619,6 +628,44 @@ fn erbs<'py>(py: Python<'py>, ghi: &Bound<'_, PyAny>, sun: &Sun) -> PyResult<Col
     components_out(py, &c)
 }
 
+/// How far apart two samples may be to be neighbours for DIRINT (pvlib's advice).
+const NEIGHBOUR_NS: i64 = 5_400_000_000_000;
+
+/// The stability index per sample, from the samples right before and after it when they are
+/// at most 1.5 hours away.
+fn stability(sun: &Sun, ghi: &[f64]) -> Vec<Option<f64>> {
+    let sample = |i: usize| Some((*sun.times_ns.get(i)?, (*ghi.get(i)?, *sun.positions.get(i)?)));
+    let near =
+        |a: i64, b: i64| a != NAT && b != NAT && b.checked_sub(a).is_some_and(|d| d > 0 && d <= NEIGHBOUR_NS);
+    (0..ghi.len())
+        .map(|i| {
+            let (t, now) = sample(i)?;
+            let before = i.checked_sub(1).and_then(sample).filter(|&(b, _)| near(b, t));
+            let after = sample(i + 1).filter(|&(a, _)| near(t, a));
+            irradiance::stability_index(now, before.map(|b| b.1), after.map(|a| a.1))
+        })
+        .collect()
+}
+
+/// DIRINT decomposition of GHI, with the neighbouring samples or without.
+#[pyfunction]
+fn dirint<'py>(
+    py: Python<'py>,
+    ghi: &Bound<'_, PyAny>,
+    sun: &Sun,
+    neighbours: bool,
+) -> PyResult<Columns<'py>> {
+    take!(columns(py, sun, &[("ghi", ghi)])?; g);
+    let stability = if neighbours { stability(sun, &g) } else { vec![None; g.len()] };
+    let c: Vec<_> = g
+        .iter()
+        .zip(&sun.positions)
+        .zip(stability)
+        .map(|((&g, &s), i)| irradiance::dirint(g, s, i))
+        .collect();
+    components_out(py, &c)
+}
+
 /// Engerer2 decomposition of GHI at a data resolution.
 #[pyfunction]
 fn engerer2<'py>(
@@ -700,9 +747,10 @@ fn transpose<'py>(
     dni: &Bound<'_, PyAny>,
     dhi: &Bound<'_, PyAny>,
     sun: &Sun,
-    surface: &Surface,
+    mount: Mount,
     albedo: &Bound<'_, PyAny>,
 ) -> PyResult<Columns<'py>> {
+    let mount = pv::Mount::from(mount);
     let f = match model {
         "perez" => irradiance::perez,
         "hay_davies" => irradiance::hay_davies,
@@ -715,7 +763,7 @@ fn transpose<'py>(
         .map(|i| {
             let at = |v: &[f64]| v.get(i).copied().unwrap_or(f64::NAN);
             let c = Components { ghi: at(&g), dni: at(&n), dhi: at(&d) };
-            sun.positions.get(i).map_or(PlaneOfArray::NIGHT, |&s| f(c, s, surface.0, at(&a)))
+            sun.positions.get(i).map_or(PlaneOfArray::NIGHT, |&s| f(c, s, mount.surface(s), at(&a)))
         })
         .collect();
     poa_out(py, &out)
@@ -831,10 +879,8 @@ fn performance_ratio(
     Ok(pv::performance_ratio(measurements(py, ac_w, poa_w_m2, None)?, p_dc0_w))
 }
 
-/// NREL's weather-corrected performance ratio; `t_ref_c` None takes the
-/// irradiance-weighted cell temperature of the same samples.
+/// NREL's weather-corrected performance ratio at the reference cell temperature `t_ref_c`.
 #[pyfunction]
-#[pyo3(signature = (ac_w, poa_w_m2, t_cell_c, p_dc0_w, gamma_pdc, t_ref_c = None))]
 fn performance_ratio_corrected(
     py: Python<'_>,
     ac_w: &Bound<'_, PyAny>,
@@ -842,11 +888,10 @@ fn performance_ratio_corrected(
     t_cell_c: &Bound<'_, PyAny>,
     p_dc0_w: f64,
     gamma_pdc: f64,
-    t_ref_c: Option<f64>,
+    t_ref_c: f64,
 ) -> PyResult<f64> {
     let m = measurements(py, ac_w, poa_w_m2, Some(t_cell_c))?;
-    let t_ref = t_ref_c.unwrap_or_else(|| pv::weighted_cell_temperature(m.iter().copied()));
-    Ok(pv::performance_ratio_corrected(m, p_dc0_w, gamma_pdc, t_ref))
+    Ok(pv::performance_ratio_corrected(m, p_dc0_w, gamma_pdc, t_ref_c))
 }
 
 /// PVWatts losses, in percent each; the defaults are PVWatts' (14.08 % in total).
@@ -937,7 +982,192 @@ impl Losses {
     }
 }
 
-/// One PV array: a plane of modules with its DC rating at STC.
+/// A single-axis tracker: long rows that turn about one axis to follow the sun (pvlib's
+/// `singleaxis`). `backtracking` is `(gcr, cross_axis_tilt_deg)`.
+#[pyclass(frozen, eq, from_py_object, module = "renewables.pv")]
+#[derive(Clone, Copy, PartialEq)]
+struct Tracker(pv::Tracker);
+
+#[pymethods]
+impl Tracker {
+    #[new]
+    #[pyo3(signature = (axis_tilt_deg = 0.0, axis_azimuth_deg = 180.0, max_angle_deg = 60.0, *, backtracking = None))]
+    fn new(
+        axis_tilt_deg: f64,
+        axis_azimuth_deg: f64,
+        max_angle_deg: f64,
+        backtracking: Option<(f64, f64)>,
+    ) -> PyResult<Self> {
+        let t = pv::Tracker::new(axis_tilt_deg, axis_azimuth_deg, max_angle_deg).map_err(refused)?;
+        match backtracking {
+            Some((gcr, cross)) => t.with_backtracking(gcr, cross).map(Self).map_err(refused),
+            None => Ok(Self(t)),
+        }
+    }
+
+    /// Tilt of the axis from horizontal, degrees.
+    #[getter]
+    fn axis_tilt_deg(&self) -> f64 {
+        self.0.axis_tilt_deg()
+    }
+
+    /// Azimuth of the axis, degrees.
+    #[getter]
+    fn axis_azimuth_deg(&self) -> f64 {
+        self.0.axis_azimuth_deg()
+    }
+
+    /// Largest rotation to either side, degrees.
+    #[getter]
+    fn max_angle_deg(&self) -> f64 {
+        self.0.max_angle_deg()
+    }
+
+    /// `(gcr, cross_axis_tilt_deg)`, or None.
+    #[getter]
+    fn backtracking(&self) -> Option<(f64, f64)> {
+        self.0.backtracking()
+    }
+
+    fn __getnewargs_ex__<'py>(&self, py: Python<'py>) -> NewArgs<'py, (f64, f64, f64)> {
+        let kwargs = PyDict::new(py);
+        kwargs.set_item("backtracking", self.0.backtracking())?;
+        Ok(((self.0.axis_tilt_deg(), self.0.axis_azimuth_deg(), self.0.max_angle_deg()), kwargs))
+    }
+
+    fn __repr__(&self) -> String {
+        let back = self.0.backtracking().map_or(String::new(), |(g, c)| format!(", backtracking=({g}, {c})"));
+        format!(
+            "Tracker({}, {}, {}{back})",
+            self.0.axis_tilt_deg(),
+            self.0.axis_azimuth_deg(),
+            self.0.max_angle_deg()
+        )
+    }
+}
+
+/// What modules stand on: a `Surface` or a `Tracker`.
+#[derive(Clone, Copy, FromPyObject, IntoPyObject)]
+enum Mount {
+    Surface(Surface),
+    Tracker(Tracker),
+}
+
+impl From<Mount> for pv::Mount {
+    fn from(mount: Mount) -> Self {
+        match mount {
+            Mount::Surface(s) => Self::Fixed(s.0),
+            Mount::Tracker(t) => Self::Tracker(t.0),
+        }
+    }
+}
+
+impl From<pv::Mount> for Mount {
+    fn from(mount: pv::Mount) -> Self {
+        match mount {
+            pv::Mount::Fixed(s) => Self::Surface(Surface(s)),
+            pv::Mount::Tracker(t) => Self::Tracker(Tracker(t)),
+        }
+    }
+}
+
+impl Mount {
+    fn repr(self) -> String {
+        match self {
+            Self::Surface(s) => s.__repr__(),
+            Self::Tracker(t) => t.__repr__(),
+        }
+    }
+}
+
+/// Rotation, tilt and azimuth of a tracker per sun position.
+#[pyfunction]
+fn track<'py>(py: Python<'py>, tracker: &Tracker, sun: &Sun) -> PyResult<Columns<'py>> {
+    let parts: [fn(&pv::Tracker, SunPosition) -> f64; 3] =
+        [pv::Tracker::rotation_deg, |t, s| t.surface(s).tilt_deg(), |t, s| t.surface(s).azimuth_deg()];
+    parts
+        .iter()
+        .map(|f| floats_out(py, &sun.positions.iter().map(|&s| f(&tracker.0, s)).collect::<Vec<_>>()))
+        .collect()
+}
+
+/// Long parallel rows on level ground: module length across the row, spacing, and height of
+/// the row's centre, metres.
+#[pyclass(frozen, eq, from_py_object, module = "renewables.pv")]
+#[derive(Clone, Copy, PartialEq)]
+struct Rows(pv::Rows);
+
+#[pymethods]
+impl Rows {
+    #[new]
+    fn new(width_m: f64, pitch_m: f64, height_m: f64) -> PyResult<Self> {
+        pv::Rows::new(width_m, pitch_m, height_m).map(Self).map_err(refused)
+    }
+
+    /// Module length across the row, m.
+    #[getter]
+    fn width_m(&self) -> f64 {
+        self.0.width_m()
+    }
+
+    /// Spacing from row to row, m.
+    #[getter]
+    fn pitch_m(&self) -> f64 {
+        self.0.pitch_m()
+    }
+
+    /// Height of the row's centre, m.
+    #[getter]
+    fn height_m(&self) -> f64 {
+        self.0.height_m()
+    }
+
+    /// Ground coverage ratio: length over spacing.
+    #[getter]
+    fn gcr(&self) -> f64 {
+        self.0.gcr()
+    }
+
+    fn __getnewargs__(&self) -> (f64, f64, f64) {
+        (self.0.width_m(), self.0.pitch_m(), self.0.height_m())
+    }
+
+    fn __repr__(&self) -> String {
+        format!("Rows({}, {}, {})", self.0.width_m(), self.0.pitch_m(), self.0.height_m())
+    }
+}
+
+/// Front and back irradiance of long rows, and the share of each out of the direct sun.
+#[pyfunction]
+#[allow(clippy::too_many_arguments, reason = "one keyword each in Python")]
+fn infinite_sheds<'py>(
+    py: Python<'py>,
+    ghi: &Bound<'_, PyAny>,
+    dni: &Bound<'_, PyAny>,
+    dhi: &Bound<'_, PyAny>,
+    sun: &Sun,
+    mount: Mount,
+    rows: Rows,
+    albedo: &Bound<'_, PyAny>,
+) -> PyResult<(Columns<'py>, Columns<'py>, Columns<'py>)> {
+    let mount = pv::Mount::from(mount);
+    take!(columns(py, sun, &[("ghi", ghi), ("dni", dni), ("dhi", dhi), ("albedo", albedo)])?; g, n, d, a);
+    let sheds: Vec<pv::Sheds> = sun
+        .positions
+        .iter()
+        .enumerate()
+        .map(|(i, &s)| {
+            let c = Components { ghi: arg(&g, i), dni: arg(&n, i), dhi: arg(&d, i) };
+            pv::infinite_sheds(c, s, mount.surface(s), rows.0, arg(&a, i))
+        })
+        .collect();
+    let side = |f: fn(&pv::Sheds) -> PlaneOfArray| poa_out(py, &sheds.iter().map(f).collect::<Vec<_>>());
+    let share = |f: fn(&pv::Sheds) -> f64| floats_out(py, &sheds.iter().map(f).collect::<Vec<_>>());
+    Ok((side(|s| s.front)?, side(|s| s.back)?, vec![share(|s| s.front_shaded)?, share(|s| s.back_shaded)?]))
+}
+
+/// One PV array: modules on a `Surface` or a `Tracker`, with their DC rating at STC.
+/// `bifacial` is `(rows, bifaciality)` for modules that also convert the light on their back.
 #[pyclass(frozen, eq, module = "renewables.pv")]
 #[derive(Clone, Copy, PartialEq)]
 struct Array(pv::Array);
@@ -945,16 +1175,17 @@ struct Array(pv::Array);
 #[pymethods]
 impl Array {
     #[new]
-    #[pyo3(signature = (surface, p_dc0_w, *, gamma_pdc = None, losses = None, albedo = None, faiman = None))]
+    #[pyo3(signature = (mount, p_dc0_w, *, gamma_pdc = None, losses = None, albedo = None, faiman = None, bifacial = None))]
     fn new(
-        surface: &Surface,
+        mount: Mount,
         p_dc0_w: f64,
         gamma_pdc: Option<f64>,
         losses: Option<&Losses>,
         albedo: Option<f64>,
         faiman: Option<(f64, f64)>,
+        bifacial: Option<(Rows, f64)>,
     ) -> PyResult<Self> {
-        let mut a = pv::Array::new(surface.0, p_dc0_w).map_err(refused)?;
+        let mut a = pv::Array::new(mount, p_dc0_w).map_err(refused)?;
         if let Some(g) = gamma_pdc {
             a = a.with_gamma_pdc(g).map_err(refused)?;
         }
@@ -967,13 +1198,22 @@ impl Array {
         if let Some((u0, u1)) = faiman {
             a = a.with_faiman(u0, u1).map_err(refused)?;
         }
+        if let Some((rows, bifaciality)) = bifacial {
+            a = a.with_bifacial(rows.0, bifaciality).map_err(refused)?;
+        }
         Ok(Self(a))
     }
 
-    /// The plane.
+    /// What the modules stand on: a `Surface` or a `Tracker`.
     #[getter]
-    fn surface(&self) -> Surface {
-        Surface(self.0.surface())
+    fn mount(&self) -> Mount {
+        self.0.mount().into()
+    }
+
+    /// `(rows, bifaciality)`, or None.
+    #[getter]
+    fn bifacial(&self) -> Option<(Rows, f64)> {
+        self.0.bifacial().map(|(rows, b)| (Rows(rows), b))
     }
 
     /// DC power at STC, W.
@@ -1006,21 +1246,22 @@ impl Array {
         self.0.faiman()
     }
 
-    fn __getnewargs_ex__<'py>(&self, py: Python<'py>) -> NewArgs<'py, (Surface, f64)> {
+    fn __getnewargs_ex__<'py>(&self, py: Python<'py>) -> NewArgs<'py, (Mount, f64)> {
         let kwargs = PyDict::new(py);
         kwargs.set_item("gamma_pdc", self.0.gamma_pdc())?;
         kwargs.set_item("losses", Losses(self.0.losses()))?;
         kwargs.set_item("albedo", self.0.albedo())?;
         kwargs.set_item("faiman", self.0.faiman())?;
-        Ok(((Surface(self.0.surface()), self.0.p_dc0_w()), kwargs))
+        kwargs.set_item("bifacial", self.bifacial())?;
+        Ok(((self.mount(), self.0.p_dc0_w()), kwargs))
     }
 
     fn __repr__(&self) -> String {
-        let s = self.0.surface();
+        let back =
+            self.bifacial().map_or(String::new(), |(r, b)| format!(", bifacial=({}, {b})", r.__repr__()));
         format!(
-            "Array(Surface({}, {}), {}, gamma_pdc={}, albedo={})",
-            s.tilt_deg(),
-            s.azimuth_deg(),
+            "Array({}, {}, gamma_pdc={}, albedo={}{back})",
+            self.mount().repr(),
             self.0.p_dc0_w(),
             self.0.gamma_pdc(),
             self.0.albedo()
@@ -1118,12 +1359,15 @@ impl Table {
         ];
         for (i, a) in b.arrays.iter().take(arrays).enumerate() {
             row.extend([
+                (format!("surface_tilt_{i}"), a.surface.tilt_deg()),
+                (format!("surface_azimuth_{i}"), a.surface.azimuth_deg()),
                 (format!("poa_beam_{i}"), a.poa.beam),
                 (format!("poa_circumsolar_{i}"), a.poa.circumsolar),
                 (format!("poa_sky_diffuse_{i}"), a.poa.sky_diffuse),
                 (format!("poa_ground_diffuse_{i}"), a.poa.ground_diffuse),
                 (format!("poa_total_{i}"), a.poa.total()),
                 (format!("iam_{i}"), a.iam),
+                (format!("back_w_m2_{i}"), a.back_w_m2),
                 (format!("effective_w_m2_{i}"), a.effective_w_m2),
                 (format!("cell_temperature_c_{i}"), a.cell_temperature_c),
                 (format!("dc_w_{i}"), a.dc_w),
@@ -1141,8 +1385,8 @@ impl Table {
         if self.names.is_empty() {
             self.decomposition = match b.decomposition {
                 pv::Decomposition::Erbs => "erbs",
-                pv::Decomposition::Engerer2(_) => "engerer2",
-                _ => "given",
+                pv::Decomposition::Dirint => "dirint",
+                pv::Decomposition::Given => "given",
             };
             self.names = row.iter().map(|(n, _)| n.clone()).collect();
             self.values = vec![Vec::new(); row.len()];
@@ -1161,61 +1405,41 @@ fn grade(name: &str) -> PyResult<Grade> {
     }
 }
 
-/// The weather per sample: GHI alone (Erbs), GHI with a clear sky (Engerer2 in the
-/// forecast grade) or all three components.
+/// The weather per sample: GHI alone, with its neighbours for DIRINT (the settlement grade
+/// ignores them), or all three components.
 struct Inputs {
     weather: Vec<Weather>,
 }
 
 impl Inputs {
-    #[allow(clippy::too_many_arguments, reason = "the weather's optional parts")]
     fn read(
         py: Python<'_>,
         sun: &Sun,
         ghi: &Bound<'_, PyAny>,
         dni: Option<&Bound<'_, PyAny>>,
         dhi: Option<&Bound<'_, PyAny>>,
-        ghi_clear: Option<&Bound<'_, PyAny>>,
-        resolution_name: Option<&str>,
         t_air_c: &Bound<'_, PyAny>,
         wind_m_s: &Bound<'_, PyAny>,
     ) -> PyResult<Self> {
         take!(columns(py, sun, &[("ghi", ghi), ("t_air_c", t_air_c), ("wind_m_s", wind_m_s)])?; g, t, w);
         let n = g.len();
-        let opt = |what: &str, obj: Option<&Bound<'_, PyAny>>| -> PyResult<Option<Vec<f64>>> {
-            obj.map(|o| {
-                let v: Vec<f64> = read(py, o)?;
-                same_length(what, v.len(), n)?;
-                Ok(v)
-            })
-            .transpose()
-        };
-        let (dni, dhi, clear) = (opt("dni", dni)?, opt("dhi", dhi)?, opt("ghi_clear", ghi_clear)?);
         let at = |v: &[f64], i: usize| v.get(i).copied().unwrap_or(f64::NAN);
-        let weather = match (dni, dhi, clear) {
-            (Some(dni), Some(dhi), None) => (0..n)
-                .map(|i| {
-                    let c = Components { ghi: at(&g, i), dni: at(&dni, i), dhi: at(&dhi, i) };
-                    Weather::from_components(c, at(&t, i), at(&w, i))
-                })
-                .collect(),
-            (None, None, clear) => {
-                let r = match (clear.as_ref(), resolution_name) {
-                    (Some(_), Some(name)) => Some(resolution(name)?),
-                    (Some(_), None) => return Err(refuse("ghi_clear needs the data's resolution".into())),
-                    (None, _) => None,
-                };
+        let weather = match (dni, dhi) {
+            (Some(dni), Some(dhi)) => {
+                take!(columns(py, sun, &[("dni", dni), ("dhi", dhi)])?; dni, dhi);
                 (0..n)
                     .map(|i| {
-                        let base = Weather::from_ghi(at(&g, i), at(&t, i), at(&w, i));
-                        match (&clear, r) {
-                            (Some(c), Some(r)) => base.with_clear_sky(at(c, i), r),
-                            _ => base,
-                        }
+                        let c = Components { ghi: at(&g, i), dni: at(&dni, i), dhi: at(&dhi, i) };
+                        Weather::from_components(c, at(&t, i), at(&w, i))
                     })
                     .collect()
             }
-            _ => return Err(refuse("give dni and dhi together, without ghi_clear, or neither".into())),
+            (None, None) => stability(sun, &g)
+                .into_iter()
+                .enumerate()
+                .map(|(i, s)| Weather::from_ghi(at(&g, i), at(&t, i), at(&w, i)).with_stability(s))
+                .collect(),
+            _ => return Err(refuse("give dni and dhi together, or neither".into())),
         };
         Ok(Self { weather })
     }
@@ -1271,7 +1495,7 @@ impl System {
     }
 
     /// AC power, W, per sample.
-    #[pyo3(signature = (sun, ghi, t_air_c, wind_m_s, grade_name, dni = None, dhi = None, ghi_clear = None, resolution_name = None))]
+    #[pyo3(signature = (sun, ghi, t_air_c, wind_m_s, grade_name, dni = None, dhi = None))]
     #[allow(clippy::too_many_arguments, reason = "one keyword each in Python")]
     fn ac_power<'py>(
         &self,
@@ -1283,11 +1507,9 @@ impl System {
         grade_name: &str,
         dni: Option<&Bound<'_, PyAny>>,
         dhi: Option<&Bound<'_, PyAny>>,
-        ghi_clear: Option<&Bound<'_, PyAny>>,
-        resolution_name: Option<&str>,
     ) -> PyResult<Bound<'py, PyByteArray>> {
         let g = grade(grade_name)?;
-        let inputs = Inputs::read(py, sun, ghi, dni, dhi, ghi_clear, resolution_name, t_air_c, wind_m_s)?;
+        let inputs = Inputs::read(py, sun, ghi, dni, dhi, t_air_c, wind_m_s)?;
         let plant = self.0;
         let v: Vec<f64> = py.detach(|| {
             sun.positions.iter().zip(&inputs.weather).map(|(&s, &w)| plant.ac_power(s, w, g)).collect()
@@ -1296,7 +1518,7 @@ impl System {
     }
 
     /// Every intermediate value per sample, as named columns.
-    #[pyo3(signature = (sun, ghi, t_air_c, wind_m_s, grade_name, dni = None, dhi = None, ghi_clear = None, resolution_name = None))]
+    #[pyo3(signature = (sun, ghi, t_air_c, wind_m_s, grade_name, dni = None, dhi = None))]
     #[allow(clippy::too_many_arguments, reason = "one keyword each in Python")]
     fn breakdown<'py>(
         &self,
@@ -1308,11 +1530,9 @@ impl System {
         grade_name: &str,
         dni: Option<&Bound<'_, PyAny>>,
         dhi: Option<&Bound<'_, PyAny>>,
-        ghi_clear: Option<&Bound<'_, PyAny>>,
-        resolution_name: Option<&str>,
     ) -> PyResult<(Bound<'py, PyDict>, String)> {
         let g = grade(grade_name)?;
-        let inputs = Inputs::read(py, sun, ghi, dni, dhi, ghi_clear, resolution_name, t_air_c, wind_m_s)?;
+        let inputs = Inputs::read(py, sun, ghi, dni, dhi, t_air_c, wind_m_s)?;
         let plant = self.0;
         let mut table = Table::default();
         py.detach(|| {
@@ -1334,7 +1554,7 @@ impl System {
     }
 
     /// The orientation and DC size of a one-array plant from measured AC power.
-    #[pyo3(signature = (sun, ghi, t_air_c, wind_m_s, ac_w, tilt_deg, azimuth_deg, dni = None, dhi = None, ghi_clear = None, resolution_name = None))]
+    #[pyo3(signature = (sun, ghi, t_air_c, wind_m_s, ac_w, tilt_deg, azimuth_deg, dni = None, dhi = None))]
     #[allow(clippy::too_many_arguments, reason = "one keyword each in Python")]
     fn fit(
         &self,
@@ -1348,8 +1568,6 @@ impl System {
         azimuth_deg: (f64, f64),
         dni: Option<&Bound<'_, PyAny>>,
         dhi: Option<&Bound<'_, PyAny>>,
-        ghi_clear: Option<&Bound<'_, PyAny>>,
-        resolution_name: Option<&str>,
     ) -> PyResult<Fit> {
         let &[array] = self.0.arrays() else {
             return Err(refuse("fit takes a plant with one array".into()));
@@ -1361,7 +1579,7 @@ impl System {
         if let Some(&h) = self.0.horizon() {
             system = system.with_horizon(h);
         }
-        let inputs = Inputs::read(py, sun, ghi, dni, dhi, ghi_clear, resolution_name, t_air_c, wind_m_s)?;
+        let inputs = Inputs::read(py, sun, ghi, dni, dhi, t_air_c, wind_m_s)?;
         take!(columns(py, sun, &[("ac_w", ac_w)])?; ac);
         let observations: Vec<pv::Observation> = sun
             .positions
@@ -1453,7 +1671,7 @@ impl Fit {
 }
 
 /// A turbine's power curve: (wind speed m/s, power W) points, linear between them, 0 below
-/// cut-in and from cut-out.
+/// cut-in and above cut-out.
 #[pyclass(frozen, module = "renewables._native")]
 struct PowerCurve(wind::PowerCurve<Vec<(f64, f64)>>);
 
@@ -1475,6 +1693,13 @@ impl PowerCurve {
         wind::PowerCurve::new(v.into_iter().zip(p).collect(), cut_in_m_s, cut_out_m_s)
             .map(Self)
             .map_err(refused)
+    }
+
+    /// A typical curve for a turbine known only by its nameplate.
+    #[staticmethod]
+    fn synthetic(rated_w: f64, rotor_diameter_m: f64, cut_out_m_s: f64) -> PyResult<Self> {
+        let c = wind::PowerCurve::synthetic(rated_w, rotor_diameter_m, cut_out_m_s).map_err(refused)?;
+        wind::PowerCurve::new(c.points().to_vec(), c.cut_in_m_s(), c.cut_out_m_s()).map(Self).map_err(refused)
     }
 
     /// Power, W, per wind speed; with densities, the density-corrected curve.
@@ -1644,6 +1869,8 @@ fn python_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Surface>()?;
     m.add_class::<Sun>()?;
     m.add_class::<Losses>()?;
+    m.add_class::<Tracker>()?;
+    m.add_class::<Rows>()?;
     m.add_class::<Array>()?;
     m.add_class::<Inverter>()?;
     m.add_class::<Horizon>()?;
@@ -1659,9 +1886,12 @@ fn python_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(clear_sky_haurwitz, m)?)?;
     m.add_function(wrap_pyfunction!(clear_sky_rest2, m)?)?;
     m.add_function(wrap_pyfunction!(erbs, m)?)?;
+    m.add_function(wrap_pyfunction!(dirint, m)?)?;
     m.add_function(wrap_pyfunction!(engerer2, m)?)?;
     m.add_function(wrap_pyfunction!(yang4, m)?)?;
     m.add_function(wrap_pyfunction!(transpose, m)?)?;
+    m.add_function(wrap_pyfunction!(track, m)?)?;
+    m.add_function(wrap_pyfunction!(infinite_sheds, m)?)?;
     m.add_function(wrap_pyfunction!(quality_check, m)?)?;
     m.add_function(wrap_pyfunction!(detect_clear_sky, m)?)?;
     m.add_function(wrap_pyfunction!(variability_index, m)?)?;

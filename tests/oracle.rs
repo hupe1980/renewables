@@ -1,6 +1,6 @@
 //! Every model against its reference implementation, from the committed fixtures in
-//! `tests/fixtures/<library>-<version>/`: pvlib-python 0.16.1 for PV, windpowerlib 0.2.2
-//! and OpenOA 3.2 for wind, bsrn 0.2.1 for Engerer2 and quality control, pvanalytics 0.2.2
+//! `tests/fixtures/<library>-<version>/`: pvlib-python 0.16.2 for PV, windpowerlib 0.2.2
+//! and OpenOA 3.3.1 for wind, bsrn 0.2.1 for Engerer2 and quality control, pvanalytics 0.2.2
 //! for the performance ratio and variability index. No Python is
 //! needed: `just oracle` regenerates them.
 //!
@@ -17,11 +17,12 @@ use renewables::pv::{self, Losses, iam, temperature};
 use renewables::sun::{self, SunPosition};
 use renewables::{Site, Surface, UtcTime, quality, wind};
 
-const PVLIB: &str = "pvlib-0.16.1";
+const PVLIB: &str = "pvlib-0.16.2";
 const WINDPOWERLIB: &str = "windpowerlib-0.2.2";
-const OPENOA: &str = "openoa-3.2";
+const OPENOA: &str = "openoa-3.3.1";
 const BSRN: &str = "bsrn-0.2.1";
 const PVANALYTICS: &str = "pvanalytics-0.2.2";
+const RESKIT: &str = "reskit-0.5.0";
 
 /// (reference, fixture, maximum rel, maximum abs, rows)
 const EXPECTED: &[(&str, &str, f64, f64, usize)] = &[
@@ -30,6 +31,7 @@ const EXPECTED: &[(&str, &str, f64, f64, usize)] = &[
     (PVLIB, "extraterrestrial", 1e-12, 1e-9, 1256),
     (PVLIB, "haurwitz", 1e-12, 1e-9, 12),
     (PVLIB, "erbs", 1e-12, 1e-9, 648),
+    (PVLIB, "dirint", 1e-11, 1e-9, 282),
     (PVLIB, "aoi", 0.0, 1e-9, 560),
     (PVLIB, "transposition", 1e-12, 1e-9, 700),
     (PVLIB, "temperature", 1e-12, 1e-9, 288),
@@ -38,6 +40,8 @@ const EXPECTED: &[(&str, &str, f64, f64, usize)] = &[
     (PVLIB, "pvwatts_losses", 1e-12, 1e-12, 5),
     (PVLIB, "system", 1e-9, 1e-6, 736),
     (PVLIB, "system_multi", 1e-9, 1e-6, 312),
+    (PVLIB, "system_forecast", 1e-9, 1e-6, 736),
+    (PVLIB, "system_multi_forecast", 1e-9, 1e-6, 312),
     (PVLIB, "airmass", 1e-12, 1e-12, 51),
     (PVLIB, "perez", 1e-12, 1e-9, 1344),
     (PVLIB, "ineichen", 1e-12, 1e-9, 540),
@@ -57,6 +61,10 @@ const EXPECTED: &[(&str, &str, f64, f64, usize)] = &[
     (PVLIB, "sapm_cell", 1e-12, 1e-12, 384),
     (PVANALYTICS, "performance", 1e-12, 1e-12, 3479),
     (PVANALYTICS, "orientation_fit", 1e-12, 1e-12, 804),
+    (PVLIB, "tracker", 0.0, 1e-9, 1008),
+    (PVLIB, "sheds", 1e-9, 1e-9, 500),
+    (PVLIB, "system_tracker", 1e-9, 1e-6, 576),
+    (RESKIT, "synthetic_curve", 1e-12, 1e-8, 415),
 ];
 
 struct Fixture {
@@ -186,7 +194,7 @@ fn tampered_fixtures_are_refused() {
     };
     let loosened = text.replacen("rel=1e-12", "rel=0.001", 1);
     assert!(refused(loosened).contains("above the ceiling"));
-    let reversioned = text.replacen("reference=pvlib-0.16.1", "reference=pvlib-0.15.0", 1);
+    let reversioned = text.replacen("reference=pvlib-0.16.2", "reference=pvlib-0.15.0", 1);
     assert!(refused(reversioned).contains("another reference"));
     // Rows deleted, header row count left alone.
     let truncated: String = text.lines().take(100).map(|l| format!("{l}\n")).collect();
@@ -267,6 +275,7 @@ fn haurwitz() {
             dni_extra_w_m2: 1366.1,
             sunlit_fraction: 1.0,
             solar_time_h: 12.0,
+            pressure_pa: 101_325.0,
         };
         f.check(i, r, "ghi", irradiance::clear_sky_haurwitz(sun));
     }
@@ -284,10 +293,39 @@ fn erbs() {
             dni_extra_w_m2: f.col(r, "dni_extra"),
             sunlit_fraction: 1.0,
             solar_time_h: 12.0,
+            pressure_pa: 101_325.0,
         };
         let c = irradiance::erbs(f.col(r, "ghi"), sun);
         f.check(i, r, "dni", c.dni);
         f.check(i, r, "dhi", c.dhi);
+    }
+}
+
+#[test]
+fn dirint() {
+    let f = Fixture::load("dirint");
+    for (i, r) in f.rows.iter().enumerate() {
+        let sample = |ghi: &str, zenith: &str| {
+            let z = f.col(r, zenith);
+            let sun = SunPosition {
+                apparent_elevation_deg: 90.0 - z,
+                elevation_deg: 90.0 - z,
+                azimuth_deg: 180.0,
+                dni_extra_w_m2: f.col(r, "dni_extra"),
+                sunlit_fraction: 1.0,
+                solar_time_h: 12.0,
+                pressure_pa: f.col(r, "pressure"),
+            };
+            (f.col(r, ghi), sun)
+        };
+        let now = sample("ghi", "zenith");
+        let (before, after) = (sample("ghi_before", "zenith_before"), sample("ghi_after", "zenith_after"));
+        let stability = irradiance::stability_index(now, Some(before), Some(after));
+        f.check(i, r, "stability", stability.unwrap_or(f64::NAN));
+        for (column, stability) in [("dni", stability), ("dni_pointwise", None)] {
+            let c = irradiance::dirint(now.0, now.1, stability);
+            f.check(i, r, column, c.dni);
+        }
     }
 }
 
@@ -315,6 +353,7 @@ fn sun_from_cols(f: &Fixture, r: &[f64]) -> SunPosition {
         dni_extra_w_m2: f.columns.get("dni_extra").map_or(1366.1, |&c| r[c]),
         sunlit_fraction: 1.0,
         solar_time_h: 12.0,
+        pressure_pa: 101_325.0,
     }
 }
 
@@ -404,12 +443,15 @@ fn pvwatts_losses() {
     }
 }
 
-/// Both grades run one composition until the forecast grade gains Engerer2.
-const GRADES: [pv::Grade; 2] = [pv::Grade::Settlement, pv::Grade::Forecast];
-
+/// pvlib's composition with Erbs (settlement) and with DIRINT without neighbours (forecast).
 #[test]
 fn system() {
-    let f = Fixture::load("system");
+    check_system("system", pv::Grade::Settlement);
+    check_system("system_forecast", pv::Grade::Forecast);
+}
+
+fn check_system(name: &str, grade: pv::Grade) {
+    let f = Fixture::load(name);
     let mut worst = 0.0f64;
     for (i, r) in f.rows.iter().enumerate() {
         let site = Site::new(f.col(r, "lat"), f.col(r, "lon"), f.col(r, "altitude_m")).unwrap();
@@ -425,24 +467,27 @@ fn system() {
             plant = plant.with_export_limit(f.col(r, "export_limit")).unwrap();
         }
         let weather = pv::Weather::from_ghi(f.col(r, "ghi"), f.col(r, "temp_air"), f.col(r, "wind_speed"));
-        for grade in GRADES {
-            let b = plant.breakdown(sun::position(site, t), weather, grade);
-            let [a] = b.arrays;
-            f.check(i, r, "dni", b.components.dni);
-            f.check(i, r, "dhi", b.components.dhi);
-            f.check(i, r, "poa_global", a.poa.total());
-            f.check(i, r, "temp_cell", a.cell_temperature_c);
-            f.check(i, r, "pdc", a.dc_w);
-            worst = worst.max(f.check(i, r, "pac", b.ac_w));
-        }
+        let b = plant.breakdown(sun::position(site, t), weather, grade);
+        let [a] = b.arrays;
+        f.check(i, r, "dni", b.components.dni);
+        f.check(i, r, "dhi", b.components.dhi);
+        f.check(i, r, "poa_global", a.poa.total());
+        f.check(i, r, "temp_cell", a.cell_temperature_c);
+        f.check(i, r, "pdc", a.dc_w);
+        worst = worst.max(f.check(i, r, "pac", b.ac_w));
     }
-    eprintln!("system: {} rows, worst AC difference {worst:e} W", f.rows.len());
+    eprintln!("{name}: {} rows, worst AC difference {worst:e} W", f.rows.len());
 }
 
-/// Two arrays on one inverter, both grades: pvlib's composition with `pvwatts_multi`.
+/// Two arrays on one inverter: pvlib's composition with `pvwatts_multi`.
 #[test]
 fn system_multi() {
-    let f = Fixture::load("system_multi");
+    check_system_multi("system_multi", pv::Grade::Settlement);
+    check_system_multi("system_multi_forecast", pv::Grade::Forecast);
+}
+
+fn check_system_multi(name: &str, grade: pv::Grade) {
+    let f = Fixture::load(name);
     let mut worst = 0.0f64;
     for (i, r) in f.rows.iter().enumerate() {
         let site = Site::new(f.col(r, "lat"), f.col(r, "lon"), f.col(r, "altitude_m")).unwrap();
@@ -465,17 +510,120 @@ fn system_multi() {
             plant = plant.with_export_limit(f.col(r, "export_limit")).unwrap();
         }
         let weather = pv::Weather::from_ghi(f.col(r, "ghi"), f.col(r, "temp_air"), f.col(r, "wind_speed"));
-        for grade in GRADES {
-            let b = plant.breakdown(sun::position(site, t), weather, grade);
-            let [a1, a2] = b.arrays;
-            f.check(i, r, "effective1", a1.effective_w_m2);
-            f.check(i, r, "effective2", a2.effective_w_m2);
-            f.check(i, r, "pdc_loss1", a1.dc_after_losses_w);
-            f.check(i, r, "pdc_loss2", a2.dc_after_losses_w);
-            worst = worst.max(f.check(i, r, "pac", b.ac_w));
+        let b = plant.breakdown(sun::position(site, t), weather, grade);
+        let [a1, a2] = b.arrays;
+        f.check(i, r, "effective1", a1.effective_w_m2);
+        f.check(i, r, "effective2", a2.effective_w_m2);
+        f.check(i, r, "pdc_loss1", a1.dc_after_losses_w);
+        f.check(i, r, "pdc_loss2", a2.dc_after_losses_w);
+        worst = worst.max(f.check(i, r, "pac", b.ac_w));
+    }
+    eprintln!("{name}: {} rows, worst AC difference {worst:e} W", f.rows.len());
+}
+
+fn sun_at(zenith: f64, azimuth_deg: f64, dni_extra_w_m2: f64) -> SunPosition {
+    SunPosition {
+        apparent_elevation_deg: 90.0 - zenith,
+        elevation_deg: 90.0 - zenith,
+        azimuth_deg,
+        dni_extra_w_m2,
+        sunlit_fraction: 1.0,
+        solar_time_h: 12.0,
+        pressure_pa: 101_325.0,
+    }
+}
+
+#[test]
+fn tracker() {
+    let f = Fixture::load("tracker");
+    let mut backtracked = 0;
+    for (i, r) in f.rows.iter().enumerate() {
+        let axis =
+            pv::Tracker::new(f.col(r, "axis_tilt"), f.col(r, "axis_azimuth"), f.col(r, "max_angle")).unwrap();
+        let tracker = if f.col(r, "gcr") > 0.0 {
+            axis.with_backtracking(f.col(r, "gcr"), f.col(r, "cross_axis_tilt")).unwrap()
+        } else {
+            axis
+        };
+        let sun = sun_at(f.col(r, "zenith"), f.col(r, "azimuth"), 1_366.1);
+        backtracked += usize::from(tracker.rotation_deg(sun) != axis.rotation_deg(sun));
+        f.check(i, r, "rotation", tracker.rotation_deg(sun));
+        let surface = tracker.surface(sun);
+        f.check(i, r, "surface_tilt", surface.tilt_deg());
+        // 359.99… and 0 are the same direction.
+        let turn = (surface.azimuth_deg() - f.col(r, "surface_azimuth") + 540.0).rem_euclid(360.0) - 180.0;
+        assert!(turn.abs() <= 1e-9, "tracker row {i}: azimuth off by {turn:e}°");
+    }
+    assert!(backtracked > 200, "only {backtracked} rows backtrack");
+}
+
+#[test]
+fn sheds() {
+    let f = Fixture::load("sheds");
+    let (mut worst, mut shaded) = (0.0f64, 0);
+    for (i, r) in f.rows.iter().enumerate() {
+        let sun = sun_at(f.col(r, "zenith"), f.col(r, "azimuth"), f.col(r, "dni_extra"));
+        let sky = Components { ghi: f.col(r, "ghi"), dni: f.col(r, "dni"), dhi: f.col(r, "dhi") };
+        let rows = pv::Rows::new(f.col(r, "width"), f.col(r, "pitch"), f.col(r, "height")).unwrap();
+        let plane = Surface::new(f.col(r, "tilt"), f.col(r, "surface_azimuth")).unwrap();
+        let both = pv::infinite_sheds(sky, sun, plane, rows, f.col(r, "albedo"));
+        shaded += usize::from(both.front_shaded > 0.0 && both.front_shaded < 1.0);
+        for (side, poa, share) in
+            [("front", both.front, both.front_shaded), ("back", both.back, both.back_shaded)]
+        {
+            f.check(i, r, &format!("{side}_direct"), poa.beam + poa.circumsolar);
+            f.check(i, r, &format!("{side}_sky"), poa.sky_diffuse);
+            f.check(i, r, &format!("{side}_ground"), poa.ground_diffuse);
+            f.check(i, r, &format!("{side}_shaded"), share);
+            // pvlib as published sums the view of the ground over 20 rows.
+            worst = worst.max((poa.total() - f.col(r, &format!("{side}_sum"))).abs() / sky.ghi);
         }
     }
-    eprintln!("system_multi: {} rows, worst AC difference {worst:e} W", f.rows.len());
+    assert!(shaded > 20, "only {shaded} rows shade each other");
+    assert!(worst < 2e-3, "{worst:e} of GHI from pvlib's sum");
+    eprintln!("sheds: {} rows, at most {worst:e} of GHI from pvlib's sum", f.rows.len());
+}
+
+/// The plant of `system_tracker`: rows on a backtracking tracker, with and without a back.
+#[test]
+fn system_tracker() {
+    let f = Fixture::load("system_tracker");
+    let site = Site::new(37.4, -6.0, 10.0).unwrap();
+    let rows = pv::Rows::new(2.0, 5.0, 1.5).unwrap();
+    let tracker = pv::Tracker::new(0.0, 180.0, 60.0).unwrap().with_backtracking(rows.gcr(), 0.0).unwrap();
+    let front = pv::Array::new(tracker, 100_000.0).unwrap().with_albedo(0.3).unwrap();
+    let both = front.with_bifacial(rows, 0.7).unwrap();
+    for (i, r) in f.rows.iter().enumerate() {
+        #[allow(clippy::cast_possible_truncation)]
+        let sun = sun::position(site, UtcTime::from_unix(f.col(r, "unixtime") as i64));
+        let grade = if f.col(r, "forecast") > 0.0 { pv::Grade::Forecast } else { pv::Grade::Settlement };
+        let array = if f.col(r, "bifacial") > 0.0 { both } else { front };
+        let plant = pv::System::new([array], pv::Inverter::pvwatts(80_000.0, 0.98).unwrap())
+            .with_export_limit(70_000.0)
+            .unwrap();
+        let weather = pv::Weather::from_ghi(f.col(r, "ghi"), f.col(r, "temp_air"), f.col(r, "wind_speed"));
+        let b = plant.breakdown(sun, weather, grade);
+        let [a] = b.arrays;
+        f.check(i, r, "surface_tilt", a.surface.tilt_deg());
+        f.check(i, r, "poa_global", a.poa.total());
+        f.check(i, r, "poa_back", a.back_w_m2);
+        f.check(i, r, "pdc", a.dc_after_losses_w);
+        f.check(i, r, "pac", b.ac_w);
+    }
+}
+
+#[test]
+fn synthetic_curve() {
+    let f = Fixture::load("synthetic_curve");
+    for (i, r) in f.rows.iter().enumerate() {
+        let curve = wind::PowerCurve::synthetic(
+            f.col(r, "rated_w"),
+            f.col(r, "rotor_diameter_m"),
+            f.col(r, "cut_out"),
+        )
+        .unwrap();
+        f.check(i, r, "power", curve.power(f.col(r, "wind_speed")));
+    }
 }
 
 #[test]
@@ -520,6 +668,7 @@ fn ineichen() {
             dni_extra_w_m2: f.col(r, "dni_extra"),
             sunlit_fraction: 1.0,
             solar_time_h: 12.0,
+            pressure_pa: 101_325.0,
         };
         let site = Site::new(0.0, 0.0, f.col(r, "altitude")).unwrap();
         let c = irradiance::clear_sky_ineichen(sun, site, f.col(r, "linke_turbidity"));
@@ -630,6 +779,7 @@ fn engerer2() {
             dni_extra_w_m2: f.col(r, "bni_extra"),
             sunlit_fraction: 1.0,
             solar_time_h: sun::solar_time_h(unix(&f, r), f.col(r, "lon")),
+            pressure_pa: 101_325.0,
         };
         let resolution = match f.col(r, "minutes") {
             1.0 => irradiance::Resolution::OneMinute,
@@ -660,6 +810,7 @@ fn yang4() {
             dni_extra_w_m2: e0n,
             sunlit_fraction: 1.0,
             solar_time_h: sun::solar_time_h(UtcTime::from_unix(unix_s), lon),
+            pressure_pa: 101_325.0,
         }
     };
     let mut worst = 0.0f64;
@@ -710,6 +861,7 @@ fn rest2() {
             dni_extra_w_m2: f.col(r, "bni_extra"),
             sunlit_fraction: 1.0,
             solar_time_h: 12.0,
+            pressure_pa: 101_325.0,
         };
         let atmosphere = irradiance::Rest2Atmosphere {
             pressure_pa: f.col(r, "pressure_hpa") * 100.0,
@@ -746,6 +898,7 @@ fn quality_flags() {
             dni_extra_w_m2: f.col(r, "bni_extra"),
             sunlit_fraction: 1.0,
             solar_time_h: 12.0,
+            pressure_pa: 101_325.0,
         };
         let c = Components { ghi: f.col(r, "ghi"), dni: f.col(r, "bni"), dhi: f.col(r, "dhi") };
         let report = quality::check(c, sun);

@@ -2,11 +2,12 @@
 
 use core::ops::RangeInclusive;
 
+use super::Mount;
 use super::PVWATTS_ETA_REF;
 use super::system::{Grade, System, Weather, array_chain, sunlit_components};
 use crate::Surface;
 use crate::error::{self, Error};
-use crate::math::{clip, minimum, sqrt};
+use crate::math::{clip, minimum, pymod, sqrt};
 use crate::sun::SunPosition;
 
 /// One measured interval of a plant: the sun, the weather and the AC power it delivered.
@@ -24,7 +25,8 @@ pub struct Observation {
 /// What [`System::fit`] found.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Fit {
-    /// The orientation that explains the measurements best.
+    /// The orientation that explains the measurements best. The azimuth of a flat plane
+    /// (tilt 0) means nothing.
     pub surface: Surface,
     /// The DC power at STC that goes with it, W: the plant's effective size, including
     /// soiling and degradation the array's losses do not already cover.
@@ -38,8 +40,14 @@ pub struct Fit {
 }
 
 /// (tilt, azimuth) steps of the coarse-to-fine search; each level searches ± the previous
-/// step around the best candidate so far.
+/// step around the best candidate so far, and moves on while the best is on the edge.
 const LEVELS: [(f64, f64); 4] = [(10.0, 20.0), (2.0, 4.0), (0.5, 1.0), (0.1, 0.1)];
+
+/// The azimuth step over the whole range while the tilt is near flat.
+const NEAR_FLAT_STEP: f64 = 4.0;
+
+/// How often a level may move its window; a bound for contradictory measurements.
+const MAX_MOVES: usize = 12;
 
 /// The lowest sun a fit uses: below it, the horizon, the incidence angle and the
 /// decomposition dominate the error.
@@ -59,14 +67,15 @@ impl System<1> {
     /// Give it clear-sky periods: samples flagged by
     /// [`quality::detect_clear_sky`](crate::quality::detect_clear_sky), with the clear-sky
     /// model's components as the weather. Samples with a low sun, clipping, curtailment or
-    /// no power are left out. `azimuth_deg` may cross north: `300.0..=420.0`. One array is
-    /// fitted: an east–west roof comes out as one plane in between.
+    /// no power are left out. `0.0..=360.0` searches the full circle; a part of it may cross
+    /// north: `300.0..=420.0`. One array is fitted: an east–west roof comes out as one plane in between.
     ///
     /// # Errors
     ///
     /// [`Error::OutOfRange`] or [`Error::NotFinite`] when the tilt range is not within
     /// 0 to 90°, the azimuth range does not start in [0, 360) or spans more than 360°, a
     /// range is reversed, or fewer than three observations are usable.
+    /// [`Error::Unsupported`] for a tracker or bifacial modules: a fixed plane would be wrong.
     ///
     /// ```
     /// use renewables::pv::{self, Grade, Observation};
@@ -100,6 +109,13 @@ impl System<1> {
         tilt_deg: RangeInclusive<f64>,
         azimuth_deg: RangeInclusive<f64>,
     ) -> Result<Fit, Error> {
+        let [array] = self.arrays;
+        if matches!(array.mount(), Mount::Tracker(_)) {
+            return Err(Error::Unsupported { what: "the fit of a tracker" });
+        }
+        if array.bifacial().is_some() {
+            return Err(Error::Unsupported { what: "the fit of bifacial modules" });
+        }
         let (t_lo, t_hi) = (*tilt_deg.start(), *tilt_deg.end());
         let (a_lo, a_hi) = (*azimuth_deg.start(), *azimuth_deg.end());
         error::check("tilt_deg start", t_lo, 0.0, 90.0)?;
@@ -117,28 +133,8 @@ impl System<1> {
             });
         }
 
-        let mut best: Option<(f64, f64, f64, f64)> = None; // (sse, tilt, azimuth, p_dc0)
-        let mut window = ((t_lo, t_hi), (a_lo, a_hi));
-        let mut previous = (t_hi - t_lo, a_hi - a_lo);
-        for (t_step, a_step) in LEVELS {
-            if let Some((_, t, a, _)) = best {
-                window = (
-                    (clip(t - previous.0, t_lo, t_hi), clip(t + previous.0, t_lo, t_hi)),
-                    (clip(a - previous.1, a_lo, a_hi), clip(a + previous.1, a_lo, a_hi)),
-                );
-            }
-            for tilt in steps(window.0, t_step) {
-                for azimuth in steps(window.1, a_step) {
-                    if let Some((sse, p)) = self.squared_error(observations, tilt, azimuth) {
-                        if best.is_none_or(|(b, ..)| sse < b) {
-                            best = Some((sse, tilt, azimuth, p));
-                        }
-                    }
-                }
-            }
-            previous = (t_step, a_step);
-        }
-        let (_, tilt, azimuth, p_dc0_w) = best.ok_or(Error::OutOfRange {
+        let search = Search { system: self, observations, tilt: (t_lo, t_hi), azimuth: (a_lo, a_hi) };
+        let Candidate { tilt, azimuth, p_dc0_w, .. } = search.run().ok_or(Error::OutOfRange {
             what: "usable observations",
             value: 0.0,
             min: 3.0,
@@ -181,8 +177,7 @@ impl System<1> {
         for o in observations.iter().filter(|o| self.usable(o)) {
             let f = clip(o.sun.sunlit_fraction, 0.0, 1.0);
             let (components, _) = sunlit_components(o.sun, o.weather, Grade::Forecast, f);
-            let d = array_chain(&unit, components, o.sun, o.weather, Grade::Forecast, hidden(o.sun))
-                .dc_after_losses_w;
+            let d = array_chain(&unit, components, o.sun, o.weather, hidden(o.sun)).dc_after_losses_w;
             let m = self.measured_dc(o.ac_w / f);
             if d.is_nan() || m.is_nan() {
                 continue;
@@ -210,6 +205,88 @@ impl System<1> {
     }
 }
 
+/// An orientation, its size and its squared DC error.
+#[derive(Clone, Copy)]
+struct Candidate {
+    sse: f64,
+    tilt: f64,
+    azimuth: f64,
+    p_dc0_w: f64,
+}
+
+/// The coarse-to-fine search over a range of tilts and azimuths.
+struct Search<'a> {
+    system: &'a System<1>,
+    observations: &'a [Observation],
+    tilt: (f64, f64),
+    azimuth: (f64, f64),
+}
+
+impl Search<'_> {
+    fn run(&self) -> Option<Candidate> {
+        let [(mut dt, mut da), finer @ ..] = LEVELS;
+        let last = if self.full_circle() { self.azimuth.1 - da } else { self.azimuth.1 };
+        let mut best = self.scan(None, self.tilt, dt, (self.azimuth.0, last), da)?;
+        for (t_step, a_step) in finer {
+            // Near flat the azimuth hardly matters, so the one found so far may be any.
+            if best.tilt <= dt {
+                best =
+                    self.scan(Some(best), self.around(best.tilt, dt), t_step, self.azimuth, NEAR_FLAT_STEP)?;
+            }
+            for _ in 0..MAX_MOVES {
+                let centre = best;
+                let azimuths = if self.full_circle() {
+                    (centre.azimuth - da, centre.azimuth + da)
+                } else {
+                    (
+                        clip(centre.azimuth - da, self.azimuth.0, self.azimuth.1),
+                        clip(centre.azimuth + da, self.azimuth.0, self.azimuth.1),
+                    )
+                };
+                best = self.scan(Some(best), self.around(centre.tilt, dt), t_step, azimuths, a_step)?;
+                // Done unless the best lies on the window's edge, where a better one may follow.
+                if (best.tilt - centre.tilt).abs() < dt - t_step / 2.0
+                    && turn(best.azimuth, centre.azimuth) < da - a_step / 2.0
+                {
+                    break;
+                }
+            }
+            (dt, da) = (t_step, a_step);
+        }
+        Some(best)
+    }
+
+    fn full_circle(&self) -> bool {
+        self.azimuth.1 - self.azimuth.0 >= 360.0
+    }
+
+    fn around(&self, tilt: f64, width: f64) -> (f64, f64) {
+        (clip(tilt - width, self.tilt.0, self.tilt.1), clip(tilt + width, self.tilt.0, self.tilt.1))
+    }
+
+    /// The best of `best` and a grid of candidates.
+    fn scan(
+        &self,
+        mut best: Option<Candidate>,
+        tilts: (f64, f64),
+        t_step: f64,
+        azimuths: (f64, f64),
+        a_step: f64,
+    ) -> Option<Candidate> {
+        for tilt in steps(tilts, t_step) {
+            for azimuth in steps(azimuths, a_step) {
+                let azimuth = if self.full_circle() { wrap(azimuth) } else { azimuth };
+                if let Some((sse, p_dc0_w)) = self.system.squared_error(self.observations, tilt, azimuth) {
+                    if best.is_none_or(|b| sse < b.sse) {
+                        best = Some(Candidate { sse, tilt, azimuth, p_dc0_w });
+                    }
+                }
+            }
+        }
+        best
+    }
+}
+
 /// `lo, lo + step, …` up to `hi`, by an integer count so steps do not drift.
 fn steps((lo, hi): (f64, f64), step: f64) -> impl Iterator<Item = f64> {
     #[expect(
@@ -221,6 +298,14 @@ fn steps((lo, hi): (f64, f64), step: f64) -> impl Iterator<Item = f64> {
     (0..=n).map(move |k| lo + f64::from(k) * step)
 }
 
+/// An azimuth as [0, 360).
 fn wrap(azimuth: f64) -> f64 {
-    if azimuth >= 360.0 { azimuth - 360.0 } else { azimuth }
+    let a = pymod(azimuth, 360.0);
+    if a >= 360.0 { 0.0 } else { a }
+}
+
+/// The angle between two azimuths, 0 to 180.
+fn turn(a: f64, b: f64) -> f64 {
+    let d = wrap(a - b);
+    minimum(d, 360.0 - d)
 }
